@@ -48,7 +48,9 @@ beforeAll(async () => {
   const db = new Database(DB, { create: true });
   // NOT NULL is explicit: SQLite's pragma reports notnull=0 for a bare INTEGER
   // PRIMARY KEY (legacy quirk), and the shared contract asserts pk ⇒ not null.
-  db.exec(`CREATE TABLE widget (id INTEGER PRIMARY KEY NOT NULL, label TEXT, qty INTEGER);`);
+  db.exec(
+    `CREATE TABLE widget (id INTEGER PRIMARY KEY NOT NULL, label TEXT, qty INTEGER, flag BOOLEAN);`,
+  );
   // A view, a user index and a trigger — the non-table kinds the schema tier and
   // the definition path must surface (part of the adapter contract).
   db.exec(`CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10;`);

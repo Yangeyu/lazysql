@@ -84,12 +84,16 @@ export class SqliteDialect implements Dialect {
     return raw.rows.map((r) => {
       const dataType = String(r[iType] ?? '');
       const jsonKind = this.jsonKindOfType(dataType);
+      // Declared BOOLEAN is only a convention (NUMERIC affinity storing 0/1),
+      // but it is the author's intent — honor it so edits bind 1/0, not text.
+      const isBool = /^bool(ean)?$/i.test(dataType);
       return {
         name: String(r[iName]),
         dataType,
         nullable: Number(r[iNotNull]) === 0,
         isPrimaryKey: Number(r[iPk]) > 0,
         ...(jsonKind ? { jsonKind } : {}),
+        ...(isBool ? { valueKind: 'boolean' as const } : {}),
       };
     });
   }

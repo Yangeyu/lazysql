@@ -60,6 +60,13 @@ export interface ColumnDef {
    *  and must be kept as-is. Absent → not a JSON column. Declared by the
    *  adapter, which owns this knowledge. */
   readonly jsonKind?: JsonKind;
+  /** The declared type normalized to a source-agnostic semantic kind, when an
+   *  editor must bind values of that kind rather than text (a boolean column
+   *  rejects — or silently mangles — the WORDS "true"/"false"). Declared by the
+   *  adapter, which owns the engine's type vocabulary (Postgres `boolean`,
+   *  MySQL `tinyint(1)`, SQLite declared `BOOLEAN`). Absent → no kind the
+   *  editor needs; consumers fall back on the value they are editing. */
+  readonly valueKind?: 'boolean';
 }
 
 /**

@@ -123,6 +123,11 @@ export class MySqlDialect implements Dialect {
           ? parseEnumValues(String(r[iColType] ?? ''))
           : undefined;
       const jsonKind = this.jsonKindOfType(dataType);
+      // MySQL has no boolean type — BOOLEAN declares tinyint(1), and that
+      // display width (kept by MySQL 8 solely for this convention) is the only
+      // trace of the intent; data_type alone says just 'tinyint'.
+      const isBool =
+        iColType >= 0 && String(r[iColType] ?? '').startsWith('tinyint(1)');
       return {
         name: String(r[iName]),
         dataType,
@@ -130,6 +135,7 @@ export class MySqlDialect implements Dialect {
         isPrimaryKey: r[iKey] === 'PRI',
         ...(enumValues && enumValues.length > 0 ? { enumValues } : {}),
         ...(jsonKind ? { jsonKind } : {}),
+        ...(isBool ? { valueKind: 'boolean' as const } : {}),
       };
     });
   }

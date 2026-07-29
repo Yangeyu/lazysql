@@ -22,6 +22,7 @@ import type { ConnectionService } from '../../../application/ports/ConnectionSer
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
 import type { ObjectKind } from '../../../domain/datasource/schema.ts';
 import type { BrowseSpec, Filter } from '../../../domain/query/Query.ts';
+import type { RowPatch } from '../../../domain/datasource/edit.ts';
 import type { SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
 import type { Exporter } from '../../../application/ports/Exporter.ts';
 import { SIDEBAR_STEP, SIDEBAR_MIN, SIDEBAR_MAX } from '../layout.ts';
@@ -532,6 +533,7 @@ test('esc in a cell edit discards the draft and falls back to the value view', (
       mode: 'edit',
       seedText: 'w1',
       jsonCanonical: false,
+      boolColumn: undefined,
       rowKey: [{ column: 'id', value: 1 }],
     },
   });
@@ -656,6 +658,97 @@ test('a plain column keeps save-always semantics — an untouched draft still st
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
   store.getState().submitEdit(cv.seedText);
   expect(store.getState().mode).toBe('confirm');
+});
+
+test('a boolean cell edit saves a real boolean, not the draft text', async () => {
+  // The regression this guards: drafts are text, and postgres.js serializes
+  // ANY string bound to a boolean column as false — so editing a bool cell to
+  // "true" silently saved false. The staged patch must carry a real boolean.
+  const captured: RowPatch[] = [];
+  const source: DataSource & RowEditable = {
+    id: 'pg-fake',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.RowEdit]),
+    insert: async () => ({ affected: 1 }),
+    update: async (_ref, _key, patch) => {
+      captured.push(patch);
+      return { affected: 1 };
+    },
+    delete: async () => ({ affected: 1 }),
+  };
+  const profile: ConnectionProfile = { id: 'pg', name: 'PG', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: {
+      list: async () => [profile],
+      open: async () => ok(source),
+      save: async () => {},
+      remove: async () => {},
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    current: { name: 't', kind: 'table' },
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'flag' }],
+      rows: [[1, false]],
+      truncated: false,
+    },
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+  });
+
+  store.getState().beginEdit();
+  const cv = store.getState().cellView;
+  if (cv?.mode !== 'edit') throw new Error('expected edit mode');
+  expect(cv.seedText).toBe('false');
+  store.getState().submitEdit('true');
+  expect(store.getState().mode).toBe('confirm');
+  await store.getState().confirmPending();
+  expect(captured).toEqual([[{ column: 'flag', value: true }]]);
+
+  // A NULL cell has no value to infer from — the describe-declared valueKind
+  // must carry the conversion instead.
+  store.setState({
+    current: { name: 't', kind: 'table' },
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'flag' }],
+      rows: [[1, null]],
+      truncated: false,
+    },
+    structure: {
+      ref: { name: 't', kind: 'table' },
+      detail: [
+        {
+          kind: 'columns',
+          columns: [
+            { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+            {
+              name: 'flag',
+              dataType: 'boolean',
+              nullable: true,
+              isPrimaryKey: false,
+              valueKind: 'boolean',
+            },
+          ],
+        },
+      ],
+    },
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+    mode: 'normal',
+    error: null,
+  });
+  store.getState().beginEdit();
+  store.getState().submitEdit('true');
+  await store.getState().confirmPending();
+  expect(captured[1]).toEqual([{ column: 'flag', value: true }]);
 });
 
 test('a dependents-blocked DROP escalates to a CASCADE confirm, then runs it', async () => {

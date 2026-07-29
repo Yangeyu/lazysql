@@ -63,7 +63,7 @@ beforeAll(async () => {
   await exec('DROP PROCEDURE IF EXISTS inc');
   await exec('DROP TABLE IF EXISTS widget'); // also drops its trigger
   await exec(
-    'CREATE TABLE widget (id INT AUTO_INCREMENT PRIMARY KEY, label VARCHAR(255), qty INT)',
+    'CREATE TABLE widget (id INT AUTO_INCREMENT PRIMARY KEY, label VARCHAR(255), qty INT, flag BOOLEAN)',
   );
   const rows = Array.from({ length: 25 }, (_, i) => `('w${i + 1}', ${i + 1})`).join(',');
   await exec(`INSERT INTO widget (label, qty) VALUES ${rows}`);

@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { formatCellValue, prettyJson } from '../cellFormat.ts';
+import { cellDraftValue, formatCellValue, prettyJson } from '../cellFormat.ts';
 
 test('pretty-prints JSON object text across multiple lines', () => {
   const { type, lines } = formatCellValue('{"a":1,"b":[2,3]}');
@@ -58,4 +58,34 @@ test('the json view keeps big numbers verbatim too', () => {
   const { type, lines } = formatCellValue('{"n":12345678901234567890}');
   expect(type).toBe('json');
   expect(lines.join('')).toContain('12345678901234567890');
+});
+
+// ── cellDraftValue: a saved draft rebinds to the cell's own type ──
+
+test('a boolean cell draft round-trips as a real boolean, tolerantly parsed', () => {
+  expect(cellDraftValue('true', false)).toBe(true);
+  expect(cellDraftValue('false', true)).toBe(false);
+  expect(cellDraftValue(' TRUE ', false)).toBe(true);
+});
+
+test('an unrecognised boolean draft passes through for the database to judge', () => {
+  expect(cellDraftValue('yes', true)).toBe('yes');
+});
+
+test('non-boolean cells keep their draft text — the word "true" can be data', () => {
+  expect(cellDraftValue('true', 'some text')).toBe('true');
+  expect(cellDraftValue('1', 0)).toBe('1');
+  expect(cellDraftValue('true', null)).toBe('true');
+});
+
+test('a declared boolean column converts even a NULL cell — nothing to infer from', () => {
+  expect(cellDraftValue('true', null, true)).toBe(true);
+  expect(cellDraftValue('false', null, true)).toBe(false);
+});
+
+test('the declared kind outranks the value; undefined falls back on it', () => {
+  // A declared non-boolean never converts, whatever the cell held; with no
+  // schema (schemaless source) the edited value's own type decides.
+  expect(cellDraftValue('true', 'text', false)).toBe('true');
+  expect(cellDraftValue('true', true, undefined)).toBe(true);
 });

@@ -1,8 +1,10 @@
 /**
- * Pure parseColumns tests for the dialect-declared `jsonKind` marker: presence
- * = the column's declared type is JSON; 'canonical' only for types the
- * database normalizes on write (Postgres jsonb, MySQL json) — Postgres `json`
- * and SQLite declared JSON keep their text verbatim.
+ * Pure parseColumns tests for the dialect-declared semantic markers.
+ * `jsonKind`: presence = the column's declared type is JSON; 'canonical' only
+ * for types the database normalizes on write (Postgres jsonb, MySQL json) —
+ * Postgres `json` and SQLite declared JSON keep their text verbatim.
+ * `valueKind: 'boolean'`: each engine's boolean spelling normalizes to the one
+ * marker the cell editor keys typed drafts on.
  */
 
 import { test, expect } from 'bun:test';
@@ -80,4 +82,45 @@ test('MySQL extracts ENUM values from column_type, honoring quotes and commas', 
   const cols = new MySqlDialect().parseColumns(raw);
   expect(cols.find((c) => c.name === 'status')?.enumValues).toEqual(['a,b', "it's"]);
   expect(cols.find((c) => c.name === 'id')?.enumValues).toBeUndefined();
+});
+
+test('Postgres marks boolean columns with valueKind', () => {
+  const raw = {
+    columns: ['column_name', 'data_type', 'is_nullable', 'is_pk'],
+    rows: [
+      ['id', 'integer', 'NO', true],
+      ['active', 'boolean', 'YES', false],
+    ],
+  };
+  const cols = new PostgresDialect().parseColumns(raw);
+  expect(cols.find((c) => c.name === 'active')?.valueKind).toBe('boolean');
+  expect(cols.find((c) => c.name === 'id')?.valueKind).toBeUndefined();
+});
+
+test('MySQL marks tinyint(1) boolean — wider tinyints are numbers', () => {
+  const raw = {
+    columns: ['column_name', 'data_type', 'column_type', 'is_nullable', 'column_key'],
+    rows: [
+      ['active', 'tinyint', 'tinyint(1)', 'YES', ''],
+      ['level', 'tinyint', 'tinyint(4)', 'YES', ''],
+    ],
+  };
+  const cols = new MySqlDialect().parseColumns(raw);
+  expect(cols.find((c) => c.name === 'active')?.valueKind).toBe('boolean');
+  expect(cols.find((c) => c.name === 'level')?.valueKind).toBeUndefined();
+});
+
+test('SQLite marks declared BOOLEAN/bool columns — INTEGER is a number', () => {
+  const raw = {
+    columns: ['name', 'type', 'notnull', 'pk'],
+    rows: [
+      ['active', 'BOOLEAN', 0, 0],
+      ['legacy', 'bool', 0, 0],
+      ['qty', 'INTEGER', 0, 0],
+    ],
+  };
+  const cols = new SqliteDialect().parseColumns(raw);
+  expect(cols.find((c) => c.name === 'active')?.valueKind).toBe('boolean');
+  expect(cols.find((c) => c.name === 'legacy')?.valueKind).toBe('boolean');
+  expect(cols.find((c) => c.name === 'qty')?.valueKind).toBeUndefined();
 });

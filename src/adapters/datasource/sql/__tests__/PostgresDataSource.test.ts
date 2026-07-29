@@ -71,7 +71,7 @@ beforeAll(async () => {
   await exec('DROP FUNCTION IF EXISTS inc(integer)');
   await exec('DROP FUNCTION IF EXISTS trg()');
   await exec(
-    'CREATE TABLE widget (id serial PRIMARY KEY, label text, qty integer)',
+    'CREATE TABLE widget (id serial PRIMARY KEY, label text, qty integer, flag boolean)',
   );
   await exec(
     "INSERT INTO widget (label, qty) SELECT 'w' || g, g FROM generate_series(1, 25) g",

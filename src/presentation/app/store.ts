@@ -201,6 +201,12 @@ export type CellInspect =
       /** The column stores canonical JSON (adapter-declared): the seed was
        *  pretty-printed and the draft is validated as JSON before staging. */
       readonly jsonCanonical: boolean;
+      /** Whether the column is declared boolean (adapter-declared, from the
+       *  cached describe): the draft rebinds as a real boolean on save.
+       *  undefined = no declared type available (schemaless source, or the
+       *  describe cache missed) — the save falls back on the edited value's
+       *  own type. */
+      readonly boolColumn: boolean | undefined;
       /** The primary-key locator of the row being edited, frozen at beginEdit —
        *  the grid under the overlay stays mouse-reachable, so the live cursor
        *  at save time may no longer be this cell. */

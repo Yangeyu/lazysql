@@ -138,6 +138,30 @@ export const cellEditText = (value: CellValue): string => {
   return String(value);
 };
 
+/**
+ * The inverse of `cellEditText`: turn a saved draft back into the value to
+ * bind. Drafts are text, but a boolean cell must round-trip as a real
+ * boolean — drivers don't coerce the words for us (postgres.js serializes ANY
+ * string bound to a boolean column as false; MySQL rejects 'true' for
+ * tinyint). The declared column kind (`ColumnDef.valueKind`, adapter-owned)
+ * decides when it is known — it also covers a NULL cell, which has no value
+ * to infer from; pass undefined when no schema is available (schemaless
+ * sources) and the edited value's own type decides instead. Either way a
+ * text column holding the word "true" stays text, and an unrecognised draft
+ * passes through unchanged for the database to judge.
+ */
+export const cellDraftValue = (
+  draft: string,
+  original: CellValue,
+  declaredBool?: boolean,
+): CellValue => {
+  if (!(declaredBool ?? typeof original === 'boolean')) return draft;
+  const word = draft.trim().toLowerCase();
+  if (word === 'true') return true;
+  if (word === 'false') return false;
+  return draft;
+};
+
 /** Compact hex preview of a blob's first bytes. */
 const hexPreview = (bytes: Uint8Array): string => {
   const head = Array.from(bytes.slice(0, 64))

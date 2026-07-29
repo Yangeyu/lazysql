@@ -8,11 +8,13 @@
  * no longer drift apart the way hand-copied assertions did.
  *
  * Seed contract every engine's beforeAll must provide:
- *   - table `widget` (id int PRIMARY KEY, label text NULLABLE, qty int)
- *     seeded with ('w1',1) … ('w25',25)
+ *   - table `widget` (id int PRIMARY KEY, label text NULLABLE, qty int,
+ *     flag bool NULLABLE — declared with the engine's boolean spelling)
+ *     seeded with ('w1',1) … ('w25',25), flag left NULL
  *   - view `pricey` AS SELECT id, label FROM widget WHERE qty > 10
  * Read-only assertions run first; the tail tests mutate widget (an update on
- * id 1 and 3, one insert+delete) — engine extras should not depend on labels.
+ * id 1, 2 and 3, one insert+delete) — engine extras should not depend on
+ * labels or flags.
  */
 
 import { test, expect } from 'bun:test';
@@ -91,6 +93,16 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(label?.nullable).toBe(true);
   });
 
+  t('describe marks the boolean column valueKind, and only it', async () => {
+    // The editor's LSP hinge: whatever this engine calls a boolean (PG
+    // `boolean`, MySQL `tinyint(1)`, SQLite declared `BOOLEAN`) must normalize
+    // to the same source-agnostic marker, or typed cell edits diverge by engine.
+    const cols = columnsOf(await asIntrospectable(src())!.describe(e.widget));
+    expect(cols.find((c) => c.name === 'flag')?.valueKind).toBe('boolean');
+    expect(cols.find((c) => c.name === 'qty')?.valueKind).toBeUndefined();
+    expect(cols.find((c) => c.name === 'label')?.valueKind).toBeUndefined();
+  });
+
   // ── browsing (read-only) ──────────────────────────────────────────────────
 
   t('browse paginates and counts', async () => {
@@ -99,7 +111,7 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(result.rows.rows.length).toBe(10);
     expect(result.rows.truncated).toBe(true);
     expect(result.rows.shape).toBe('tabular');
-    expect(result.rows.columns.map((c) => c.name)).toEqual(['id', 'label', 'qty']);
+    expect(result.rows.columns.map((c) => c.name)).toEqual(['id', 'label', 'qty', 'flag']);
   });
 
   t('second page returns the remainder window', async () => {
@@ -180,6 +192,25 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     );
     expect(r.affected).toBe(1);
     expect(await valueAt(1, 'label')).toBe('updated-1');
+  });
+
+  t('a boolean patch round-trips: true stays truthy, false stays falsy', async () => {
+    // Engines store booleans differently (PG bool, MySQL/SQLite 0/1) — the
+    // contract is only that a REAL boolean binds without mangling. (A string
+    // 'true' would silently store false on PG and error on MySQL.)
+    const editable = asRowEditable(src())!;
+    await editable.update(
+      e.widget,
+      [{ column: 'id', value: 2 }],
+      [{ column: 'flag', value: true }],
+    );
+    expect([true, 1]).toContain((await valueAt(2, 'flag')) as boolean | number);
+    await editable.update(
+      e.widget,
+      [{ column: 'id', value: 2 }],
+      [{ column: 'flag', value: false }],
+    );
+    expect([false, 0]).toContain((await valueAt(2, 'flag')) as boolean | number);
   });
 
   t('update with a non-matching key rolls back (0 rows)', async () => {

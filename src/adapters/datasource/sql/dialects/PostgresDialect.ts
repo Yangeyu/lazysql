@@ -175,6 +175,7 @@ export class PostgresDialect implements Dialect {
         isPrimaryKey: r[iPk] === true,
         ...(enumValues ? { enumValues } : {}),
         ...(jsonKind ? { jsonKind } : {}),
+        ...(dataType === 'boolean' ? { valueKind: 'boolean' as const } : {}),
       };
     });
   }

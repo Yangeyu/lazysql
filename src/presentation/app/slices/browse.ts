@@ -30,7 +30,12 @@ import {
 } from '../../../domain/query/Query.ts';
 import { browseTable } from '../../../application/usecases/BrowseTable.ts';
 import { updateRow, deleteRow } from '../../../application/usecases/EditRow.ts';
-import { cellEditText, isJsonText, prettyJson } from '../../components/cellFormat.ts';
+import {
+  cellDraftValue,
+  cellEditText,
+  isJsonText,
+  prettyJson,
+} from '../../components/cellFormat.ts';
 
 export const PAGE_SIZE = 100;
 
@@ -481,11 +486,13 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       // Mid-navigation `structure` lands before load() commits `current` (the
       // nav epoch only discards STALE sets, it doesn't order these two), so the
       // cache may briefly describe the NEXT object — only trust a match.
-      const jsonCanonical =
+      const described =
         structure != null &&
         current != null &&
-        objectRefKey(structure.ref) === objectRefKey(current) &&
-        columnsOf(structure).find((c) => c.name === column)?.jsonKind === 'canonical';
+        objectRefKey(structure.ref) === objectRefKey(current)
+          ? columnsOf(structure).find((c) => c.name === column)
+          : undefined;
+      const jsonCanonical = described?.jsonKind === 'canonical';
       const raw = cellEditText(value);
       const seedText = jsonCanonical ? (prettyJson(raw) ?? raw) : raw;
       set({
@@ -496,6 +503,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           offset: cellView?.offset ?? 0,
           seedText,
           jsonCanonical,
+          boolColumn: described ? described.valueKind === 'boolean' : undefined,
           rowKey,
         },
         error: null,
@@ -537,7 +545,16 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       // Echo the dialect's own statement (value-inlined) when the source can
       // render one, so the approved text can't drift from what runs; the
       // readable fallback covers document/kv sources with no SQL to show.
-      const patch: RowPatch = [{ column, value }];
+      // A JSON draft stays text (the JSON literal `true` is jsonb text, not a
+      // boolean param); elsewhere rebind the draft to the column's own kind.
+      const patch: RowPatch = [
+        {
+          column,
+          value: cellView.jsonCanonical
+            ? value
+            : cellDraftValue(value, cellView.value, cellView.boolColumn),
+        },
+      ];
       const preview = active ? asEditPreviewable(active) : null;
       set({
         mode: 'confirm',

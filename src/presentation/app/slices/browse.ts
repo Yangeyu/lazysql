@@ -503,7 +503,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           offset: cellView?.offset ?? 0,
           seedText,
           jsonCanonical,
-          boolColumn: described ? described.valueKind === 'boolean' : undefined,
+          boolColumn: described?.valueKind === 'boolean' ? true : undefined,
           rowKey,
         },
         error: null,

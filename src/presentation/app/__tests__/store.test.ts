@@ -749,6 +749,41 @@ test('a boolean cell edit saves a real boolean, not the draft text', async () =>
   store.getState().submitEdit('true');
   await store.getState().confirmPending();
   expect(captured[1]).toEqual([{ column: 'flag', value: true }]);
+
+  // A describe WITHOUT the marker (schemaless sources infer columns by
+  // sampling) must NOT read as "declared non-boolean" — openObject always
+  // caches a structure, so this is the normal Mongo path, and the edited
+  // value's own type must still carry the conversion.
+  store.setState({
+    current: { name: 't', kind: 'table' },
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'flag' }],
+      rows: [[1, false]],
+      truncated: false,
+    },
+    structure: {
+      ref: { name: 't', kind: 'table' },
+      detail: [
+        {
+          kind: 'columns',
+          columns: [
+            { name: 'id', dataType: 'number', nullable: false, isPrimaryKey: true },
+            { name: 'flag', dataType: 'boolean', nullable: true, isPrimaryKey: false },
+          ],
+        },
+      ],
+    },
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+    mode: 'normal',
+    error: null,
+  });
+  store.getState().beginEdit();
+  store.getState().submitEdit('true');
+  await store.getState().confirmPending();
+  expect(captured[2]).toEqual([{ column: 'flag', value: true }]);
 });
 
 test('a dependents-blocked DROP escalates to a CASCADE confirm, then runs it', async () => {

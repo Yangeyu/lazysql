@@ -143,17 +143,18 @@ export const cellEditText = (value: CellValue): string => {
  * bind. Drafts are text, but a boolean cell must round-trip as a real
  * boolean — drivers don't coerce the words for us (postgres.js serializes ANY
  * string bound to a boolean column as false; MySQL rejects 'true' for
- * tinyint). The declared column kind (`ColumnDef.valueKind`, adapter-owned)
- * decides when it is known — it also covers a NULL cell, which has no value
- * to infer from; pass undefined when no schema is available (schemaless
- * sources) and the edited value's own type decides instead. Either way a
- * text column holding the word "true" stays text, and an unrecognised draft
- * passes through unchanged for the database to judge.
+ * tinyint). Each data model has its own type authority: pass declaredBool
+ * for a schema-declaring source (`ColumnDef.valueKind`, adapter-owned — it
+ * also covers a NULL cell and outranks a stray non-boolean value); omit it
+ * for a self-describing source (documents), where the edited value's own
+ * type IS the field's type. Either way a text column holding the word "true"
+ * stays text, and an unrecognised draft passes through unchanged for the
+ * database to judge.
  */
 export const cellDraftValue = (
   draft: string,
   original: CellValue,
-  declaredBool?: boolean,
+  declaredBool?: true,
 ): CellValue => {
   if (!(declaredBool ?? typeof original === 'boolean')) return draft;
   const word = draft.trim().toLowerCase();

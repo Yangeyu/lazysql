@@ -83,9 +83,10 @@ test('a declared boolean column converts even a NULL cell — nothing to infer f
   expect(cellDraftValue('false', null, true)).toBe(false);
 });
 
-test('the declared kind outranks the value; undefined falls back on it', () => {
-  // A declared non-boolean never converts, whatever the cell held; with no
-  // schema (schemaless source) the edited value's own type decides.
-  expect(cellDraftValue('true', 'text', false)).toBe('true');
-  expect(cellDraftValue('true', true, undefined)).toBe(true);
+test('a declared boolean outranks a legacy value; undeclared, the value decides', () => {
+  // SQLite: a column declared BOOLEAN can hold pre-existing text — the
+  // declaration still wins. Without a declaration (self-describing source)
+  // the edited value's own type carries the conversion.
+  expect(cellDraftValue('true', 'legacy-text', true)).toBe(true);
+  expect(cellDraftValue('true', true)).toBe(true);
 });

@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.26](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.26) - 2026-07-29
+
+### Bug Fixes
+
+- **browse:** Bind boolean cell edits as real booleans ([d868f67](https://github.com/Yangeyu/lazysql/commit/d868f6755987abf7ddbcabf05ff6531e9b3af767))
+
 ## [0.1.25](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.25) - 2026-07-22
 
 ### Features

@@ -341,6 +341,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       gridCol: 0,
       mainTab: 'data',
       structure: null,
+      structureRelations: [],
       focus: 'grid',
       history: nextHistory,
       historyIndex: null,

@@ -1,8 +1,9 @@
 /**
  * StructureView — the DDL tab. Shows an open object's structure as two stacked
- * facets: a `columns` table (pk, name, type, nullability, enum values) and the
- * object's SQL source (a view's verbatim definition, or a CREATE synthesized
- * from the columns for a plain table). An index/trigger (source only) just shows
+ * facets: a `columns` table (pk, name, type, nullability, enum values, and where
+ * a column is a declared foreign key, what it points at) and the object's SQL
+ * source (a view's verbatim definition, or a CREATE synthesized from the columns
+ * and those keys for a plain table). An index/trigger (source only) just shows
  * source.
  *
  * The two facets are flattened into one list of single-row lines and only the
@@ -17,11 +18,16 @@ import type {
   ColumnDef,
   ObjectRef,
   ObjectSchema,
+  Relation,
 } from '../../domain/datasource/schema.ts';
+import { objectRefKey } from '../../domain/datasource/schema.ts';
 import { theme } from '../theme/theme.ts';
 
 interface Props {
   structure: ObjectSchema | null;
+  /** This object's OWN declared foreign keys — what a `CREATE TABLE` for it
+   *  would carry. Empty when the source cannot report them. */
+  relations: readonly Relation[];
   loading: boolean;
   error: string | null;
   hasTable: boolean;
@@ -52,7 +58,25 @@ const label = (key: string, text: string): React.ReactNode => (
 /** The columns facet as a flat list of single-row nodes (heading, header, rule,
  *  one per column) — widths sized to content so a long type like `timestamp
  *  with time zone` can't collide with the nullability column. */
-const columnRows = (columns: ColumnDef[]): React.ReactNode[] => {
+/** column name → the `table.column` its declared foreign key points at. A
+ *  composite key contributes one entry per column, paired by position. */
+const referenceTargets = (
+  relations: readonly Relation[],
+): ReadonlyMap<string, string> => {
+  const out = new Map<string, string>();
+  for (const r of relations) {
+    r.columns.forEach((name, i) => {
+      const target = r.refColumns[i];
+      if (target !== undefined) out.set(name, `${objectRefKey(r.to)}.${target}`);
+    });
+  }
+  return out;
+};
+
+const columnRows = (
+  columns: ColumnDef[],
+  references: ReadonlyMap<string, string>,
+): React.ReactNode[] => {
   const nameW = Math.max('column'.length, ...columns.map((c) => c.name.length));
   const typeW = Math.max('type'.length, ...columns.map((c) => c.dataType.length));
   const rule = '─'.repeat(PK_COL + nameW + GAP.length + typeW + GAP.length + NULL_COL);
@@ -74,6 +98,9 @@ const columnRows = (columns: ColumnDef[]): React.ReactNode[] => {
         {c.enumValues ? (
           <span fg={theme.yellow}>{GAP + `(${c.enumValues.join(', ')})`}</span>
         ) : null}
+        {references.has(c.name) ? (
+          <span fg={theme.magenta}>{GAP + `→ ${references.get(c.name)}`}</span>
+        ) : null}
       </text>
     )),
   ];
@@ -93,18 +120,30 @@ const sourceRows = (text: string): React.ReactNode[] => [
  *  synthesized CREATE reads correctly even for reserved-word names. */
 const q = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
-/** Representative CREATE synthesized from columns — the fallback when an object
- *  exposes no real `source` section (e.g. a plain table). */
-const synthDdl = (ref: ObjectRef, columns: ColumnDef[]): string => {
+/** Representative CREATE synthesized from columns and declared foreign keys —
+ *  the fallback when an object exposes no real `source` section (e.g. a plain
+ *  table). Keys are rendered as table-level constraints rather than inline
+ *  REFERENCES so a composite key reads as one clause, the way it was declared. */
+const synthDdl = (
+  ref: ObjectRef,
+  columns: ColumnDef[],
+  relations: readonly Relation[],
+): string => {
   const lines = columns.map(
     (c) =>
       `  ${q(c.name)} ${c.dataType}${c.nullable ? '' : ' NOT NULL'}${c.isPrimaryKey ? ' PRIMARY KEY' : ''}`,
   );
+  for (const r of relations) {
+    lines.push(
+      `  FOREIGN KEY (${r.columns.map(q).join(', ')}) REFERENCES ${q(r.to.name)} (${r.refColumns.map(q).join(', ')})`,
+    );
+  }
   return `CREATE TABLE ${q(ref.name)} (\n${lines.join(',\n')}\n);`;
 };
 
 const StructureViewImpl = ({
   structure,
+  relations,
   loading,
   error,
   hasTable,
@@ -122,11 +161,13 @@ const StructureViewImpl = ({
     sourceSection?.kind === 'source'
       ? sourceSection.text
       : structure && columnsSection?.kind === 'columns'
-        ? synthDdl(structure.ref, columnsSection.columns) // synthesize for a plain table
+        ? synthDdl(structure.ref, columnsSection.columns, relations) // plain table
         : null;
 
   const lines: React.ReactNode[] = [];
-  if (columnsSection?.kind === 'columns') lines.push(...columnRows(columnsSection.columns));
+  if (columnsSection?.kind === 'columns') {
+    lines.push(...columnRows(columnsSection.columns, referenceTargets(relations)));
+  }
   if (lines.length > 0 && sourceText !== null) lines.push(<text key="spacer"> </text>);
   if (sourceText !== null) lines.push(...sourceRows(sourceText));
 

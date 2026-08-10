@@ -19,7 +19,7 @@ import { DataGrid } from './DataGrid.tsx';
 import { StructureView } from './StructureView.tsx';
 import { theme } from '../theme/theme.ts';
 import type { SurfaceKind, MainTab } from '../app/store.ts';
-import type { ObjectRef, ObjectSchema } from '../../domain/datasource/schema.ts';
+import type { ObjectRef, ObjectSchema, Relation } from '../../domain/datasource/schema.ts';
 import type { ResultSet } from '../../domain/datasource/ResultSet.ts';
 import type { Sort } from '../../domain/query/Query.ts';
 
@@ -54,6 +54,7 @@ interface Props {
   onCellClick: (row: number, col?: number) => void;
   // ── structure (DDL) body ──
   structure: ObjectSchema | null;
+  structureRelations: readonly Relation[];
   structureLoading: boolean;
   structureError: string | null;
   /** First visible line of the DDL view (its scroll offset). */
@@ -80,6 +81,7 @@ const ResultsPanelImpl = ({
   viewportCols,
   onCellClick,
   structure,
+  structureRelations,
   structureLoading,
   structureError,
   structureScroll,
@@ -136,6 +138,7 @@ const ResultsPanelImpl = ({
     {surface === 'browse' && mainTab === 'ddl' ? (
       <StructureView
         structure={structure}
+        relations={structureRelations}
         loading={structureLoading}
         error={structureError}
         hasTable={current !== null}

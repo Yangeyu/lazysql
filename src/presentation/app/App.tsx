@@ -65,6 +65,7 @@ export const App = ({ clipboard }: AppProps) => {
   const current = useApp((s) => s.current);
   const mainTab = useApp((s) => s.mainTab);
   const structure = useApp((s) => s.structure);
+  const structureRelations = useApp((s) => s.structureRelations);
   const structureLoading = useApp((s) => s.structureLoading);
   const structureError = useApp((s) => s.structureError);
   const structureScroll = useApp((s) => s.structureScroll);
@@ -258,6 +259,7 @@ export const App = ({ clipboard }: AppProps) => {
           viewportCols={viewportCols}
           onCellClick={(r, c) => store.getState().clickGrid(r, c)}
           structure={structure}
+          structureRelations={structureRelations}
           structureLoading={structureLoading}
           structureError={structureError}
           structureScroll={structureScroll}

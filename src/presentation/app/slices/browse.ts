@@ -12,12 +12,13 @@ import {
   asBrowsePreviewable,
   asEditPreviewable,
   asIntrospectable,
+  asRelationIntrospectable,
   asWriteErrorExplainable,
   type DataSource,
 } from '../../../domain/datasource/DataSource.ts';
 import type { DataSourceError } from '../../../domain/errors/errors.ts';
 import { appError, fromError, type AppError } from '../appError.ts';
-import type { ObjectRef, ObjectSchema } from '../../../domain/datasource/schema.ts';
+import type { ObjectRef, ObjectSchema, Relation } from '../../../domain/datasource/schema.ts';
 import { columnsOf, objectRefKey } from '../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch, FieldValue } from '../../../domain/datasource/edit.ts';
 import {
@@ -52,6 +53,24 @@ const editFailure = (
   const where = why.table ? `by "${why.table}"` : 'by other rows';
   const key = why.key ? ` — key ${why.key}` : '';
   return fromError(e, `cannot ${verb}: row is still referenced ${where}${key}`);
+};
+
+/**
+ * An object's OWN declared foreign keys — outgoing only, because a synthesized
+ * `CREATE TABLE` carries the constraints the table declares, not the ones
+ * pointing at it. Empty (never a failure) when the source cannot report
+ * relations or the connected role cannot read the catalog: the structure view
+ * simply shows no key lines.
+ */
+const ownRelations = async (
+  src: DataSource,
+  ref: ObjectRef,
+): Promise<readonly Relation[]> => {
+  const relations = asRelationIntrospectable(src);
+  if (!relations) return [];
+  const key = objectRefKey(ref);
+  const edges = await relations.relations().catch(() => []);
+  return edges.filter((r) => objectRefKey(r.from) === key);
 };
 
 /** Pop an inspector back to its read-only view, keeping the scroll position —
@@ -178,6 +197,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       filterReturnPoint: null,
       pkColumns: [],
       structure: null,
+      structureRelations: [],
       structureError: null,
       structureScroll: 0,
       // Browsing is a fresh context: drop any leftover draft so the editor
@@ -197,10 +217,12 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         /* describe failed → treat as browsable; load() surfaces any error */
       }
     }
+    const edges = await ownRelations(active, ref);
     if (stale(nav)) return; // navigated away while describe was in flight
     const columns = schema ? columnsOf(schema) : [];
     set({
       structure: schema, // cache for the structure/DDL view
+      structureRelations: edges,
       pkColumns: columns.filter((c) => c.isPrimaryKey).map((c) => c.name),
     });
     if (!schema || columns.length > 0) {
@@ -224,8 +246,11 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     }
     set({ structureLoading: true, structureError: null });
     try {
-      const schema = await introspectable.describe(current);
-      set({ structure: schema, structureLoading: false });
+      const [schema, edges] = await Promise.all([
+        introspectable.describe(current),
+        ownRelations(active, current),
+      ]);
+      set({ structure: schema, structureRelations: edges, structureLoading: false });
     } catch (e) {
       set({ structureLoading: false, structureError: (e as Error).message });
     }

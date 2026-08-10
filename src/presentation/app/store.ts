@@ -11,6 +11,7 @@ import type {
   ObjectKind,
   ObjectRef,
   ObjectSchema,
+  Relation,
 } from '../../domain/datasource/schema.ts';
 import type { RowKey } from '../../domain/datasource/edit.ts';
 import {
@@ -270,6 +271,9 @@ export interface AppState {
   // ── main pane (data │ ddl) ──
   mainTab: MainTab;
   structure: ObjectSchema | null;
+  /** The open object's OWN declared foreign keys, loaded with its structure and
+   *  cleared with it. Empty when the source cannot report relations. */
+  structureRelations: readonly Relation[];
   structureLoading: boolean;
   structureError: string | null;
   /** First visible line of the DDL view, for its vertical scroll. */
@@ -679,6 +683,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         gridCol: 0,
         mainTab: 'data',
         structure: null,
+        structureRelations: [],
         structureError: null,
         structureScroll: 0,
         cellView: null,
@@ -725,6 +730,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       surface: 'browse',
       mainTab: 'data',
       structure: null,
+      structureRelations: [],
       structureLoading: false,
       structureError: null,
       structureScroll: 0,

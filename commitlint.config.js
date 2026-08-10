@@ -26,6 +26,7 @@ export default {
         'app',
         'store',
         'export',
+        'eval',
         'deps',
         'repo',
       ],

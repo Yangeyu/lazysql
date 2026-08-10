@@ -141,6 +141,7 @@ Failures (a refused write, a lost connection, a failed export…) pop an error d
 | `k` / `j` | Move row cursor |
 | `h` / `l` · `←` / `→` | Move column cursor · horizontal scroll for wide tables |
 | `g` / `G` | Jump to first / last row |
+| `0` / `$` | Jump to first / last column |
 | `^U` / `^D` | Half page up / down |
 | `⏎` | Inspect the full cell value |
 | `y` | Copy the focused cell's full value to the clipboard |

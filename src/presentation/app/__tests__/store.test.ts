@@ -520,6 +520,29 @@ test('widen/narrow adjust the sidebar width by a step, clamped to bounds', () =>
   expect(store.getState().sidebarWidth).toBe(SIDEBAR_MAX); // capped, never above
 });
 
+test('0/$ move the column cursor to the ends, clamped when there are no columns', () => {
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  const store = createAppStore({ connectionService: serviceFor(profile) });
+  store.setState({
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'label' }, { name: 'note' }],
+      rows: [[1, 'a', 'n']],
+      truncated: false,
+    },
+    gridCol: 1,
+  });
+
+  store.getState().gridLastCol();
+  expect(store.getState().gridCol).toBe(2);
+  store.getState().gridFirstCol();
+  expect(store.getState().gridCol).toBe(0);
+
+  store.setState({ result: null, gridCol: 2 });
+  store.getState().gridLastCol();
+  expect(store.getState().gridCol).toBe(0); // never parks the cursor at -1
+});
+
 test('esc in a cell edit discards the draft and falls back to the value view', () => {
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
   const store = createAppStore({ connectionService: serviceFor(profile) });

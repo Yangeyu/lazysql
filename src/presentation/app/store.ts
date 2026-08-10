@@ -453,6 +453,9 @@ export interface AppState {
   /** Jump the row cursor to the first / last loaded row (vim g/G). */
   gridTop: () => void;
   gridBottom: () => void;
+  /** Jump the column cursor to the first / last column (vim 0/$). */
+  gridFirstCol: () => void;
+  gridLastCol: () => void;
   /** Move the row cursor half a viewport up / down (vim ^u/^d), clamped to the
    *  loaded rows. */
   gridHalfUp: () => void;

@@ -131,6 +131,32 @@ test('dispatchKey: a grid key runs its bound action', () => {
   expect(s.gridDown).toHaveBeenCalledTimes(1);
 });
 
+test('dispatchKey: 0/$ jump the column cursor to the first / last column', () => {
+  const gridFirstCol = mock(() => {});
+  const gridLastCol = mock(() => {});
+  const e = env();
+
+  const inGrid = stub({ gridFirstCol, gridLastCol } as Partial<AppState>);
+  dispatchKey(inGrid, key({ sequence: '0' }), e);
+  dispatchKey(inGrid, key({ sequence: '$' }), e);
+  expect(gridFirstCol).toHaveBeenCalledTimes(1);
+  expect(gridLastCol).toHaveBeenCalledTimes(1);
+
+  const inEditor = stub({ focus: 'editor', gridFirstCol, gridLastCol } as Partial<AppState>);
+  dispatchKey(inEditor, key({ sequence: '0' }), e);
+  dispatchKey(inEditor, key({ sequence: '$' }), e);
+  expect(gridFirstCol).toHaveBeenCalledTimes(1);
+  expect(gridLastCol).toHaveBeenCalledTimes(1);
+});
+
+test('the column-ends jump carries its own hint, so the ? overlay lists it', () => {
+  // `shown()` dedupes by hint: reusing the 'col' of ←/→ h/l would silently drop
+  // this row from the footer and the overlay while the key still fired.
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false };
+  const gridGroup = helpGroups('grid', flags)[0];
+  expect(gridGroup?.bindings.filter((b) => b.hint === 'col ends').length).toBe(1);
+});
+
 test('dispatchKey: esc in the grid restores the view from before the latest filter', () => {
   const restoreFilter = mock(async () => {});
   const s = stub({

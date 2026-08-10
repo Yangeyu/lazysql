@@ -86,6 +86,8 @@ export type BrowseActions = Pick<
   | 'gridRight'
   | 'gridTop'
   | 'gridBottom'
+  | 'gridFirstCol'
+  | 'gridLastCol'
   | 'gridHalfUp'
   | 'gridHalfDown'
   | 'setGridViewport'
@@ -335,6 +337,11 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
 
     gridBottom: () =>
       set((s) => ({ gridRow: Math.max(0, (s.result?.rows.length ?? 1) - 1) })),
+
+    gridFirstCol: () => set({ gridCol: 0 }),
+
+    gridLastCol: () =>
+      set((s) => ({ gridCol: Math.max(0, (s.result?.columns.length ?? 1) - 1) })),
 
     gridHalfUp: () =>
       set((s) => ({

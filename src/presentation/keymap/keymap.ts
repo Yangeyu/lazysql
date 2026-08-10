@@ -210,6 +210,8 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'a', hint: 'all', desc: 'Browse the selected table — clean SELECT *', match: ['a'], run: (s) => s.browseSelected() },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last loaded row', match: ['g'], run: (s) => s.gridTop() },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last loaded row', match: ['G'], run: (s) => s.gridBottom() },
+      { keys: '0/$', hint: 'col ends', desc: 'Jump to the first / last column', match: ['0'], run: (s) => s.gridFirstCol() },
+      { keys: '0/$', hint: 'col ends', desc: 'Jump to the first / last column', match: ['$'], run: (s) => s.gridLastCol() },
       { keys: '^U/^D', hint: 'half-pg', desc: 'Move the cursor half a page up / down', match: ['^u'], run: (s) => s.gridHalfUp() },
       { keys: '^U/^D', hint: 'half-pg', desc: 'Move the cursor half a page up / down', match: ['^d'], run: (s) => s.gridHalfDown() },
       { keys: 's', hint: 'sort', desc: 'Cycle sort on the column', match: ['s'], primary: true, run: (s) => { if (s.surface === 'browse') void s.applySort(); } },

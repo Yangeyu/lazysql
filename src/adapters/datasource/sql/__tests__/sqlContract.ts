@@ -20,12 +20,13 @@
 import { test, expect } from 'bun:test';
 import type { DataSource } from '../../../../domain/datasource/DataSource.ts';
 import {
+  asBulkIntrospectable,
   asIntrospectable,
   asQueryable,
   asRowEditable,
 } from '../../../../domain/datasource/DataSource.ts';
 import type { ObjectRef } from '../../../../domain/datasource/schema.ts';
-import { columnsOf } from '../../../../domain/datasource/schema.ts';
+import { columnsOf, objectRefKey } from '../../../../domain/datasource/schema.ts';
 import { Capability } from '../../../../domain/datasource/capabilities.ts';
 import { listObjects } from '../../../../application/usecases/ListObjects.ts';
 import { browseTable } from '../../../../application/usecases/BrowseTable.ts';
@@ -66,6 +67,23 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(caps.has(Capability.Browse)).toBe(true);
     expect(caps.has(Capability.RowEdit)).toBe(true);
     expect(caps.has(Capability.Transaction)).toBe(true);
+  });
+
+  t('describeAll, where supported, agrees exactly with per-object describe', async () => {
+    // BulkIntrospectable is a SPEED capability: it may be absent, but where
+    // present it must be indistinguishable from looping describe. A batched
+    // query that drops an enum's values or a primary-key flag would silently
+    // degrade completion and NL→SQL, with nothing else to catch it.
+    const bulk = asBulkIntrospectable(src());
+    if (!bulk) return; // dialect has no batched form — nothing to hold it to
+    const intro = asIntrospectable(src())!;
+    const refs = [e.widget, view];
+
+    const batched = await bulk.describeAll(refs);
+    for (const ref of refs) {
+      const single = columnsOf(await intro.describe(ref));
+      expect(batched.get(objectRefKey(ref))).toEqual(single);
+    }
   });
 
   t('listObjects finds the widget table under its namespace', async () => {

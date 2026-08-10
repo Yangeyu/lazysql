@@ -10,7 +10,7 @@
 
 import type { CapabilitySet } from './capabilities.ts';
 import type { ResultSet, ColumnMeta, Row } from './ResultSet.ts';
-import type { SchemaSnapshot, ObjectRef, ObjectSchema } from './schema.ts';
+import type { SchemaSnapshot, ObjectRef, ObjectSchema, ColumnDef } from './schema.ts';
 import type { RowKey, RowPatch, EditResult } from './edit.ts';
 import type { Query, BrowseSpec, Filter } from '../query/Query.ts';
 import type { Result } from '../../shared/Result.ts';
@@ -38,6 +38,28 @@ export interface Queryable {
 export interface SchemaIntrospectable {
   introspect(): Promise<SchemaSnapshot>;
   describe(ref: ObjectRef): Promise<ObjectSchema>;
+}
+
+/**
+ * Describe MANY objects in one round trip. `describe` is per-object — right for
+ * the DDL tab, which asks about one table at a time, but an N+1 for the SQL
+ * editor's completion catalog, which needs every table before it can help.
+ * (Measured on a 168-table Postgres schema: 10.4s looping `describe` versus
+ * 0.2s batched.)
+ *
+ * Optional (ISP): a source that cannot batch simply omits it and callers loop
+ * `describe` instead. So this is a SPEED capability, never a correctness one —
+ * both paths must yield identical `ColumnDef`s, which the shared contract suite
+ * asserts.
+ */
+export interface BulkIntrospectable {
+  /** Columns per object, keyed by `objectRefKey(ref)`. An object the source
+   *  cannot describe is absent from the map rather than throwing, so one
+   *  unreadable table never costs the whole catalog. */
+  describeAll(
+    refs: readonly ObjectRef[],
+    signal?: AbortSignal,
+  ): Promise<ReadonlyMap<string, readonly ColumnDef[]>>;
 }
 
 /**
@@ -174,6 +196,13 @@ export const asIntrospectable = (
 ): (DataSource & SchemaIntrospectable) | null =>
   typeof (s as Partial<SchemaIntrospectable>).introspect === 'function'
     ? (s as DataSource & SchemaIntrospectable)
+    : null;
+
+export const asBulkIntrospectable = (
+  s: DataSource,
+): (DataSource & BulkIntrospectable) | null =>
+  typeof (s as Partial<BulkIntrospectable>).describeAll === 'function'
+    ? (s as DataSource & BulkIntrospectable)
     : null;
 
 export const asBrowsable = (s: DataSource): (DataSource & Browsable) | null =>

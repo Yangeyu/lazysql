@@ -150,14 +150,17 @@ export class PostgresDialect implements Dialect {
     );
   }
 
-  parseColumns(raw: RawResult): ColumnDef[] {
+  /** Row → ColumnDef for the shared column projection. Both the per-object and
+   *  the batched parse go through this, so the two cannot drift — the batched
+   *  path is an optimisation, and an optimisation that changes results is a bug. */
+  private columnMapper(raw: RawResult): (r: readonly unknown[]) => ColumnDef {
     const iName = col(raw, 'column_name');
     const iType = col(raw, 'data_type');
     const iUdt = col(raw, 'udt_name');
     const iNullable = col(raw, 'is_nullable');
     const iPk = col(raw, 'is_pk');
     const iEnum = col(raw, 'enum_values');
-    return raw.rows.map((r) => {
+    return (r) => {
       const declared = String(r[iType] ?? '');
       // A user-defined type surfaces as 'USER-DEFINED'; the real name is udt_name.
       const udt = iUdt >= 0 ? String(r[iUdt] ?? '') : '';
@@ -177,7 +180,68 @@ export class PostgresDialect implements Dialect {
         ...(jsonKind ? { jsonKind } : {}),
         ...(dataType === 'boolean' ? { valueKind: 'boolean' as const } : {}),
       };
+    };
+  }
+
+  parseColumns(raw: RawResult): ColumnDef[] {
+    return raw.rows.map(this.columnMapper(raw));
+  }
+
+  describeAllQuery(refs: readonly ObjectRef[]): Query | null {
+    if (refs.length === 0) return null;
+    const params: string[] = [];
+    const pairs = refs.map((r) => {
+      params.push(r.namespace ?? DEFAULT_SCHEMA, r.name);
+      return `($${params.length - 1},$${params.length})`;
     });
+    // The primary-key join is narrowed to the same schemas: unfiltered it walks
+    // every constraint in the database, which costs more than the columns do.
+    const schemas = [...new Set(refs.map((r) => r.namespace ?? DEFAULT_SCHEMA))];
+    const schemaParams = schemas.map((s) => {
+      params.push(s);
+      return `$${params.length}`;
+    });
+    return sql(
+      `SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.udt_name,
+              c.is_nullable, COALESCE(pk.is_pk, false) AS is_pk,
+              ARRAY(
+                SELECT e.enumlabel
+                  FROM pg_enum e
+                  JOIN pg_type t ON t.oid = e.enumtypid
+                  JOIN pg_namespace tn ON tn.oid = t.typnamespace
+                 WHERE t.typname = c.udt_name AND tn.nspname = c.udt_schema
+                 ORDER BY e.enumsortorder
+              ) AS enum_values
+       FROM information_schema.columns c
+       LEFT JOIN (
+         SELECT kcu.table_schema, kcu.table_name, kcu.column_name, true AS is_pk
+         FROM information_schema.table_constraints tc
+         JOIN information_schema.key_column_usage kcu
+           ON kcu.constraint_name = tc.constraint_name
+          AND kcu.table_schema = tc.table_schema
+         WHERE tc.constraint_type = 'PRIMARY KEY'
+           AND tc.table_schema IN (${schemaParams.join(',')})
+       ) pk ON pk.table_schema = c.table_schema
+           AND pk.table_name = c.table_name
+           AND pk.column_name = c.column_name
+       WHERE (c.table_schema, c.table_name) IN (${pairs.join(',')})
+       ORDER BY c.table_schema, c.table_name, c.ordinal_position`,
+      params,
+    );
+  }
+
+  parseAllColumns(raw: RawResult): Map<string, ColumnDef[]> {
+    const iSchema = col(raw, 'table_schema');
+    const iTable = col(raw, 'table_name');
+    const map = this.columnMapper(raw);
+    const out = new Map<string, ColumnDef[]>();
+    for (const r of raw.rows) {
+      const key = `${String(r[iSchema])}.${String(r[iTable])}`;
+      const bucket = out.get(key);
+      if (bucket) bucket.push(map(r));
+      else out.set(key, [map(r)]);
+    }
+    return out;
   }
 
   jsonKindOfType(dataType: string): JsonKind | undefined {

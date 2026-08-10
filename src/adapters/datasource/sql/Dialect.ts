@@ -30,6 +30,14 @@ export interface Dialect {
   /** Parse the raw result of `describeQuery` into column definitions. */
   parseColumns(raw: RawResult): ColumnDef[];
 
+  /** One query describing EVERY listed object's columns, or null when this
+   *  dialect has no batched form (callers then loop `describeQuery`). Powers
+   *  `BulkIntrospectable`; must produce the same `ColumnDef`s as the per-object
+   *  path, which the shared contract suite asserts. */
+  describeAllQuery?(refs: readonly ObjectRef[]): Query | null;
+  /** Parse `describeAllQuery`'s result, keyed by `objectRefKey`. */
+  parseAllColumns?(raw: RawResult): Map<string, ColumnDef[]>;
+
   /** The declared-JSON marker for a type name of this dialect's database, or
    *  undefined when the type is not JSON. The single authority on "which types
    *  are JSON" — consumed by `parseColumns` (schema path) and by result-set

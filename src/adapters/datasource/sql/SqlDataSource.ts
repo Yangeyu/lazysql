@@ -37,6 +37,7 @@ import type {
   ObjectRef,
   DetailSection,
 } from '../../../domain/datasource/schema.ts';
+import type { BulkIntrospectable } from '../../../domain/datasource/DataSource.ts';
 import { sectionsFor } from '../../../domain/datasource/schema.ts';
 import type {
   RowKey,
@@ -71,7 +72,24 @@ export class SqlDataSource
     readonly id: SourceId,
     private readonly driver: SqlDriver,
     private readonly dialect: Dialect,
-  ) {}
+  ) {
+    const build = dialect.describeAllQuery?.bind(dialect);
+    const parse = dialect.parseAllColumns?.bind(dialect);
+    if (build && parse) {
+      this.describeAll = async (refs, signal) => {
+        throwIfAborted(signal);
+        const query = build(refs);
+        if (query === null) return new Map();
+        // A failed batch is not a failed catalog: returning empty lets the
+        // caller fall back to per-object describes — slower, never wrong.
+        try {
+          return parse(await this.runQuery(query));
+        } catch {
+          return new Map();
+        }
+      };
+    }
+  }
 
   // ── DataSource ──────────────────────────────────────────────────────────
 
@@ -142,6 +160,14 @@ export class SqlDataSource
     );
     return { ref, detail };
   }
+
+  /**
+   * BulkIntrospectable — an INSTANCE property, assigned in the constructor only
+   * when the dialect has a batched form, because the capability guard tests
+   * method presence: a prototype method would advertise batching for every
+   * dialect, including those that cannot do it.
+   */
+  readonly describeAll?: BulkIntrospectable['describeAll'];
 
   // ── Browsable ───────────────────────────────────────────────────────────
 

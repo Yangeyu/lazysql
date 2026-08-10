@@ -86,6 +86,10 @@ interface Queryable {            // 执行原生查询/命令 → 统一结果�
 }
 interface SchemaIntrospectable { // 列出命名空间/表/集合/列/索引/约束
   introspect(): Promise<SchemaSnapshot>
+  describe(ref: ObjectRef): Promise<ObjectSchema>   // 单对象，服务 DDL 面
+}
+interface BulkIntrospectable {   // 一次往返描述多个对象（**速度**能力，非正确性）
+  describeAll(refs, signal?): Promise<ReadonlyMap<string, readonly ColumnDef[]>>
 }
 interface RowEditable {          // 行/文档级 CRUD（参数化、带主键定位）
   insert(t: ObjectRef, row: Record): Promise<EditResult>
@@ -158,12 +162,22 @@ SqlDataSource ──持有──▶ Dialect (接口)
 // application/ports/SqlGenerator.ts
 interface SqlGenerator {
   generate(input: {
-    nl: string                  // 用户自然语言
-    schemaContext: SchemaContext // 压缩后的 schema（表/列/类型/关系）
-    dialect: DialectId
+    nl: string             // 用户自然语言
+    schema: SchemaContext  // 表 → ColumnFact[]（名/类型/主键/可空/枚举值）+ 被略去的 schema 名单
+    dialect: string        // 方言标签，如 "PostgreSQL"
+    focus?: string         // 当前浏览的表（歧义时的偏好）
   }, signal?: AbortSignal): Promise<GeneratedSql> // cooperative provider cancellation
 }
 ```
+
+`SchemaContext` 是补全用的 `SchemaCatalog` 的**投影**，不是它本身：补全只要名字，生成 SQL 还要类型、
+主键、可空与枚举取值（枚举字面量往往是领域词，模型无从猜起）。裁剪**按列预算**而非 schema 布局：
+装得下就整库全发，装不下才按「聚焦表 → 其所在 schema → 其余（各命名空间轮转）」取，
+未装下的部分报告数量与所属 schema。**外键关系未纳入**——实测对生成准确率无增益，见 adr/0016。
+
+catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在构建未完成时会 join 进行中的构建，
+而不是拿空 schema 去问模型——后者在大库上曾是常态而非边缘情况（实测 168 表库构建耗时 10.4s，
+批量化后 0.4s）。等待期间按 `esc` 取消则一次 provider 请求都不发。
 
 ### 5.2 NL→SQL 安全链路（绝不自动执行破坏性语句）
 
@@ -372,6 +386,7 @@ src/
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
 | TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
+| **NL→SQL 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——对 seed 库跑真实链路（store → catalog → provider），按**执行准确率**判分：跑生成的 SQL 与标准 SQL，比对结果集（列序/别名无关，值相关） | prompt 与 schema 上下文的改动**必须有裁判**，否则「这个信息应该有帮助」只是审美判断。不进 `bun test`：需真实 provider，无 API key / 无 seed 库时优雅跳过 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
 

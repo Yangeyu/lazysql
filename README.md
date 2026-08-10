@@ -256,6 +256,8 @@ A tunneled MongoDB connection is pinned with `directConnection=true` — replica
 
 The provider is isolated behind the `SqlGenerator` port; **without an API key, `^G` is silently disabled**. While generation is running, `esc` aborts the provider request, keeps the current SQL draft untouched, and ignores any late response. Pin the provider in `config.yml`, or override temporarily with environment variables (env wins). **The API key is read only from the environment, never written to config.yml.**
 
+**What the model is told.** Each table is sent as `name(column type PK/NOT NULL ['enum','values'], …)` — declared types, key roles, nullability and enum values all come from the same introspection that fills the DDL tab, so the model doesn't have to guess that `status` accepts `'in_progress'` rather than `'active'`. When you have a table open, only **that table's schema** is sent in full; other schemas are listed by name only, so a framework schema (Mastra, migration bookkeeping) with ten times the business tables can't crowd out the ones your question is about. With no table open, everything is sent.
+
 `config.yml`:
 
 ```yaml
@@ -314,7 +316,10 @@ bun start          # run from source (the launch-arg forms from Usage work here 
 ```bash
 bun run typecheck   # strict type check
 bun test            # unit + five-engine adapter contracts + persistence + headless TUI integration
+bun run eval        # NL→SQL execution accuracy against the seeded DB (needs an API key; skips without one)
 ```
+
+`bun run eval` is the judge for anything touching the prompt or the schema context: it drives the real path (store → catalog → provider), runs the generated SQL and the golden SQL against `data/sample.db`, and compares result sets. It is deliberately outside `bun test` — it needs a live provider, so it skips gracefully when no API key or seed database is present.
 
 The objective judge of "done" is `bun run typecheck && bun test` all green. Every data-source adapter passes **the same contract test suite** (the executable acceptance of LSP); contract tests need a reachable real database and **skip automatically when unreachable**, so a machine without Docker won't fail. To run the full contracts, start the matching containers:
 

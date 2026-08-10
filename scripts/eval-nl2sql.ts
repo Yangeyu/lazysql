@@ -54,8 +54,10 @@ interface Case {
  *
  * Every question must have exactly ONE correct answer, which the fixture is
  * shaped to guarantee (see scripts/seed.ts) — where a ranking could tie, the
- * question asks for a strict maximum or names its tie-break. A question with two
- * defensible readings measures the question, not the model.
+ * question asks for a strict maximum or names its tie-break, and a question that
+ * groups by a column groups by one that identifies the row (duplicate names make
+ * `GROUP BY name` and `GROUP BY id` two equally defensible answers). A question
+ * with two defensible readings measures the question, not the model.
  *
  * `paid-orders` probes the one thing this schema cannot state: SQLite has no
  * enum, so nothing declares that `status` holds 'paid'. It is the canary for

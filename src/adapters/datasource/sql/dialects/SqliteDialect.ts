@@ -17,6 +17,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
 import type { CascadeDrop, WriteRefusal } from '../../../../domain/datasource/DataSource.ts';
@@ -96,6 +97,55 @@ export class SqliteDialect implements Dialect {
         ...(isBool ? { valueKind: 'boolean' as const } : {}),
       };
     });
+  }
+
+  relationsQuery(): Query {
+    // `REFERENCES parent` without a column list is legal and leaves pragma's
+    // "to" NULL — it means the parent's primary key, so resolve it from
+    // table_info (pk is 1-based in key order, matching the pragma's seq).
+    return sql(
+      `SELECT m.name AS from_table, f."table" AS to_table, f."from" AS from_column,
+              COALESCE(f."to", (SELECT p.name FROM pragma_table_info(f."table") p
+                                 WHERE p.pk = f.seq + 1)) AS to_column
+         FROM sqlite_master m
+         JOIN pragma_foreign_key_list(m.name) f
+        WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+        ORDER BY m.name, f.id, f.seq`,
+    );
+  }
+
+  parseRelations(raw: RawResult): Relation[] {
+    const iFrom = col(raw, 'from_table');
+    const iTo = col(raw, 'to_table');
+    const iFromCol = col(raw, 'from_column');
+    const iToCol = col(raw, 'to_column');
+    type Draft = {
+      from: ObjectRef;
+      to: ObjectRef;
+      columns: string[];
+      refColumns: string[];
+    };
+    // One row per key column, ordered by (table, constraint id, seq) — the same
+    // regrouping MySQL needs, for the same reason.
+    const drafts = new Map<string, Draft>();
+    for (const r of raw.rows) {
+      const from = String(r[iFrom]);
+      const to = String(r[iTo]);
+      const key = `${from}.${to}`;
+      const found = drafts.get(key);
+      if (found) {
+        found.columns.push(String(r[iFromCol]));
+        found.refColumns.push(String(r[iToCol]));
+        continue;
+      }
+      drafts.set(key, {
+        from: { name: from, kind: 'table' },
+        to: { name: to, kind: 'table' },
+        columns: [String(r[iFromCol])],
+        refColumns: [String(r[iToCol])],
+      });
+    }
+    return [...drafts.values()];
   }
 
   jsonKindOfType(dataType: string): JsonKind | undefined {

@@ -1,8 +1,8 @@
 /**
  * Schema domain model — deliberately generic so it can describe a SQL table,
- * a Mongo collection, or a Redis keyspace. SQL-specific notions (foreign keys,
- * check constraints) are added in later phases as optional fields; Phase 0
- * only needs object identity and columns.
+ * a Mongo collection, or a Redis keyspace. Notions only some sources declare
+ * (foreign keys, check constraints) live behind optional capabilities rather
+ * than as fields every object must carry.
  */
 
 /**
@@ -112,4 +112,20 @@ export const columnsOf = (schema: ObjectSchema): ColumnDef[] => {
 /** A point-in-time snapshot of everything the UI/sidebar needs to render. */
 export interface SchemaSnapshot {
   readonly objects: ObjectRef[];
+}
+
+/**
+ * One declared foreign key: `columns` of `from` reference `refColumns` of `to`,
+ * paired by position (a composite key carries several of each, in key order).
+ *
+ * Only DECLARED keys — a column merely named `user_id` is not a relation here.
+ * That is the point: an inferred edge cannot be told from a coincidence, and
+ * both consumers (the structure view, the NL→SQL context) would rather show and
+ * traverse nothing than something invented.
+ */
+export interface Relation {
+  readonly from: ObjectRef;
+  readonly columns: readonly string[];
+  readonly to: ObjectRef;
+  readonly refColumns: readonly string[];
 }

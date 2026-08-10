@@ -11,6 +11,7 @@ import type {
   ObjectRef,
   ColumnDef,
   JsonKind,
+  Relation,
 } from '../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../domain/datasource/edit.ts';
 import type { CascadeDrop, WriteRefusal } from '../../../domain/datasource/DataSource.ts';
@@ -37,6 +38,15 @@ export interface Dialect {
   describeAllQuery?(refs: readonly ObjectRef[]): Query | null;
   /** Parse `describeAllQuery`'s result, keyed by `objectRefKey`. */
   parseAllColumns?(raw: RawResult): Map<string, ColumnDef[]>;
+
+  /** One query listing every DECLARED foreign key the connection can see, or
+   *  omitted when this dialect cannot report them. Powers
+   *  `RelationIntrospectable`; a dialect that omits it leaves consumers with no
+   *  edges, which they must already handle. */
+  relationsQuery?(): Query;
+  /** Parse `relationsQuery`'s result. One `Relation` per constraint — engines
+   *  that report a composite key row-per-column must regroup here. */
+  parseRelations?(raw: RawResult): Relation[];
 
   /** The declared-JSON marker for a type name of this dialect's database, or
    *  undefined when the type is not JSON. The single authority on "which types

@@ -19,6 +19,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
 import type { CascadeDrop, WriteRefusal } from '../../../../domain/datasource/DataSource.ts';
@@ -242,6 +243,58 @@ export class PostgresDialect implements Dialect {
       else out.set(key, [map(r)]);
     }
     return out;
+  }
+
+  relationsQuery(): Query {
+    // Read from pg_constraint rather than information_schema: the latter needs
+    // three joins to pair a key's columns with the referenced ones and loses
+    // their order, which a composite key depends on. `WITH ORDINALITY` keeps
+    // conkey/confkey aligned so `columns[i]` references `refColumns[i]`.
+    return sql(
+      `SELECT n.nspname AS from_schema, c.relname AS from_table,
+              fn.nspname AS to_schema, fc.relname AS to_table,
+              (SELECT array_agg(a.attname ORDER BY u.ord)
+                 FROM unnest(con.conkey) WITH ORDINALITY AS u(attnum, ord)
+                 JOIN pg_attribute a
+                   ON a.attrelid = con.conrelid AND a.attnum = u.attnum) AS from_columns,
+              (SELECT array_agg(a.attname ORDER BY u.ord)
+                 FROM unnest(con.confkey) WITH ORDINALITY AS u(attnum, ord)
+                 JOIN pg_attribute a
+                   ON a.attrelid = con.confrelid AND a.attnum = u.attnum) AS to_columns
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_class fc ON fc.oid = con.confrelid
+         JOIN pg_namespace fn ON fn.oid = fc.relnamespace
+        WHERE con.contype = 'f'
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        ORDER BY n.nspname, c.relname, con.conname`,
+    );
+  }
+
+  parseRelations(raw: RawResult): Relation[] {
+    const iFromSchema = col(raw, 'from_schema');
+    const iFromTable = col(raw, 'from_table');
+    const iToSchema = col(raw, 'to_schema');
+    const iToTable = col(raw, 'to_table');
+    const iFromCols = col(raw, 'from_columns');
+    const iToCols = col(raw, 'to_columns');
+    const names = (v: unknown): string[] =>
+      Array.isArray(v) ? v.map(String) : [];
+    return raw.rows.map((r) => ({
+      from: {
+        namespace: String(r[iFromSchema]),
+        name: String(r[iFromTable]),
+        kind: 'table' as const,
+      },
+      columns: names(r[iFromCols]),
+      to: {
+        namespace: String(r[iToSchema]),
+        name: String(r[iToTable]),
+        kind: 'table' as const,
+      },
+      refColumns: names(r[iToCols]),
+    }));
   }
 
   jsonKindOfType(dataType: string): JsonKind | undefined {

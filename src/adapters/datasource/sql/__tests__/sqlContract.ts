@@ -12,6 +12,9 @@
  *     flag bool NULLABLE — declared with the engine's boolean spelling)
  *     seeded with ('w1',1) … ('w25',25), flag left NULL
  *   - view `pricey` AS SELECT id, label FROM widget WHERE qty > 10
+ *   - table `widget_note` (id int PRIMARY KEY, widget_id int REFERENCES
+ *     widget(id)), left EMPTY — it exists to declare a foreign key, and rows in
+ *     it would block the tail tests' delete
  * Read-only assertions run first; the tail tests mutate widget (an update on
  * id 1, 2 and 3, one insert+delete) — engine extras should not depend on
  * labels or flags.
@@ -23,6 +26,7 @@ import {
   asBulkIntrospectable,
   asIntrospectable,
   asQueryable,
+  asRelationIntrospectable,
   asRowEditable,
 } from '../../../../domain/datasource/DataSource.ts';
 import type { ObjectRef } from '../../../../domain/datasource/schema.ts';
@@ -84,6 +88,36 @@ export const runSqlContract = (e: SqlContractEngine): void => {
       const single = columnsOf(await intro.describe(ref));
       expect(batched.get(objectRefKey(ref))).toEqual(single);
     }
+  });
+
+  t('relations, where supported, report the declared foreign key whole', async () => {
+    // Optional (ISP): a source may declare no relations, or be reached through
+    // a role that cannot read the catalog. Where present the edge must be
+    // COMPLETE — both endpoints and both column lists — because a half-known
+    // relation sends the structure view and the NL→SQL context down a join that
+    // does not exist.
+    const rel = asRelationIntrospectable(src());
+    if (!rel) return;
+    const ns = e.widget.namespace;
+    expect(
+      (await rel.relations())
+        .filter((r) => r.from.name === 'widget_note')
+        .map((r) => ({
+          from: r.from.name,
+          columns: [...r.columns],
+          to: r.to.name,
+          refColumns: [...r.refColumns],
+          namespaced: r.from.namespace === ns && r.to.namespace === ns,
+        })),
+    ).toEqual([
+      {
+        from: 'widget_note',
+        columns: ['widget_id'],
+        to: 'widget',
+        refColumns: ['id'],
+        namespaced: true,
+      },
+    ]);
   });
 
   t('listObjects finds the widget table under its namespace', async () => {

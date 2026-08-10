@@ -20,6 +20,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
 import type { CascadeDrop, WriteRefusal } from '../../../../domain/datasource/DataSource.ts';
@@ -138,6 +139,63 @@ export class MySqlDialect implements Dialect {
         ...(isBool ? { valueKind: 'boolean' as const } : {}),
       };
     });
+  }
+
+  relationsQuery(): Query {
+    // KEY_COLUMN_USAGE reports one row per key COLUMN; ORDINAL_POSITION is what
+    // keeps a composite key's pairing intact once parseRelations regroups them.
+    return sql(
+      `SELECT table_schema, table_name, constraint_name,
+              referenced_table_schema, referenced_table_name,
+              column_name, referenced_column_name
+         FROM information_schema.key_column_usage
+        WHERE table_schema = DATABASE()
+          AND referenced_table_name IS NOT NULL
+        ORDER BY table_name, constraint_name, ordinal_position`,
+    );
+  }
+
+  parseRelations(raw: RawResult): Relation[] {
+    const iSchema = col(raw, 'table_schema');
+    const iTable = col(raw, 'table_name');
+    const iName = col(raw, 'constraint_name');
+    const iRefSchema = col(raw, 'referenced_table_schema');
+    const iRefTable = col(raw, 'referenced_table_name');
+    const iColumn = col(raw, 'column_name');
+    const iRefColumn = col(raw, 'referenced_column_name');
+
+    type Draft = {
+      from: ObjectRef;
+      to: ObjectRef;
+      columns: string[];
+      refColumns: string[];
+    };
+    const byConstraint = new Map<string, Draft>();
+    for (const r of raw.rows) {
+      const key = `${String(r[iSchema])}.${String(r[iTable])}.${String(r[iName])}`;
+      const found = byConstraint.get(key);
+      if (found) {
+        // Rows arrive in ORDINAL_POSITION order, so appending preserves pairing.
+        found.columns.push(String(r[iColumn]));
+        found.refColumns.push(String(r[iRefColumn]));
+        continue;
+      }
+      byConstraint.set(key, {
+        from: {
+          namespace: String(r[iSchema]),
+          name: String(r[iTable]),
+          kind: 'table',
+        },
+        columns: [String(r[iColumn])],
+        to: {
+          namespace: String(r[iRefSchema]),
+          name: String(r[iRefTable]),
+          kind: 'table',
+        },
+        refColumns: [String(r[iRefColumn])],
+      });
+    }
+    return [...byConstraint.values()];
   }
 
   jsonKindOfType(dataType: string): JsonKind | undefined {

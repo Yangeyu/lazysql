@@ -53,6 +53,10 @@ beforeAll(async () => {
   );
   // A view, a user index and a trigger — the non-table kinds the schema tier and
   // the definition path must surface (part of the adapter contract).
+  // Declares the foreign key the relation contract reads; stays empty.
+  db.exec(
+    `CREATE TABLE widget_note (id INTEGER PRIMARY KEY NOT NULL, widget_id INTEGER REFERENCES widget(id));`,
+  );
   db.exec(`CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10;`);
   db.exec(`CREATE INDEX widget_label ON widget(label);`);
   db.exec(

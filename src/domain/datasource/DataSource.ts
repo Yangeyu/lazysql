@@ -10,7 +10,13 @@
 
 import type { CapabilitySet } from './capabilities.ts';
 import type { ResultSet, ColumnMeta, Row } from './ResultSet.ts';
-import type { SchemaSnapshot, ObjectRef, ObjectSchema, ColumnDef } from './schema.ts';
+import type {
+  SchemaSnapshot,
+  ObjectRef,
+  ObjectSchema,
+  ColumnDef,
+  Relation,
+} from './schema.ts';
 import type { RowKey, RowPatch, EditResult } from './edit.ts';
 import type { Query, BrowseSpec, Filter } from '../query/Query.ts';
 import type { Result } from '../../shared/Result.ts';
@@ -60,6 +66,23 @@ export interface BulkIntrospectable {
     refs: readonly ObjectRef[],
     signal?: AbortSignal,
   ): Promise<ReadonlyMap<string, readonly ColumnDef[]>>;
+}
+
+/**
+ * The source's declared foreign keys, whole-source in one round trip.
+ *
+ * Optional (ISP): a document or key-value store declares no such thing, and a
+ * SQL engine may be reached through a role that cannot read its catalog. Every
+ * consumer therefore treats an absent capability as "no edges known" and must
+ * still work — the structure view omits the section, the NL→SQL context falls
+ * back to its layout-agnostic ordering.
+ *
+ * Whole-source rather than per-object because both consumers need the graph,
+ * not one node's edges: a per-table call would be the same N+1 that
+ * `BulkIntrospectable` exists to remove.
+ */
+export interface RelationIntrospectable {
+  relations(signal?: AbortSignal): Promise<readonly Relation[]>;
 }
 
 /**
@@ -196,6 +219,13 @@ export const asIntrospectable = (
 ): (DataSource & SchemaIntrospectable) | null =>
   typeof (s as Partial<SchemaIntrospectable>).introspect === 'function'
     ? (s as DataSource & SchemaIntrospectable)
+    : null;
+
+export const asRelationIntrospectable = (
+  s: DataSource,
+): (DataSource & RelationIntrospectable) | null =>
+  typeof (s as Partial<RelationIntrospectable>).relations === 'function'
+    ? (s as DataSource & RelationIntrospectable)
     : null;
 
 export const asBulkIntrospectable = (

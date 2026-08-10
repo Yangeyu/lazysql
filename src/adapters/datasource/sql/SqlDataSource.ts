@@ -37,7 +37,10 @@ import type {
   ObjectRef,
   DetailSection,
 } from '../../../domain/datasource/schema.ts';
-import type { BulkIntrospectable } from '../../../domain/datasource/DataSource.ts';
+import type {
+  BulkIntrospectable,
+  RelationIntrospectable,
+} from '../../../domain/datasource/DataSource.ts';
 import { sectionsFor } from '../../../domain/datasource/schema.ts';
 import type {
   RowKey,
@@ -73,6 +76,15 @@ export class SqlDataSource
     private readonly driver: SqlDriver,
     private readonly dialect: Dialect,
   ) {
+    const relationsQuery = dialect.relationsQuery?.bind(dialect);
+    const parseRelations = dialect.parseRelations?.bind(dialect);
+    if (relationsQuery && parseRelations) {
+      this.relations = async (signal) => {
+        throwIfAborted(signal);
+        return parseRelations(await this.runQuery(relationsQuery()));
+      };
+    }
+
     const build = dialect.describeAllQuery?.bind(dialect);
     const parse = dialect.parseAllColumns?.bind(dialect);
     if (build && parse) {
@@ -168,6 +180,9 @@ export class SqlDataSource
    * dialect, including those that cannot do it.
    */
   readonly describeAll?: BulkIntrospectable['describeAll'];
+
+  /** RelationIntrospectable — an instance property for the same reason. */
+  readonly relations?: RelationIntrospectable['relations'];
 
   // ── Browsable ───────────────────────────────────────────────────────────
 

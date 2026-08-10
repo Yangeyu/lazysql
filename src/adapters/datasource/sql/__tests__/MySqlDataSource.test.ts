@@ -61,12 +61,17 @@ beforeAll(async () => {
   const exec = (text: string) => asQueryable(source)!.execute(sql(text));
   await exec('DROP VIEW IF EXISTS pricey');
   await exec('DROP PROCEDURE IF EXISTS inc');
+  await exec('DROP TABLE IF EXISTS widget_note'); // child first: it references widget
   await exec('DROP TABLE IF EXISTS widget'); // also drops its trigger
   await exec(
     'CREATE TABLE widget (id INT AUTO_INCREMENT PRIMARY KEY, label VARCHAR(255), qty INT, flag BOOLEAN)',
   );
   const rows = Array.from({ length: 25 }, (_, i) => `('w${i + 1}', ${i + 1})`).join(',');
   await exec(`INSERT INTO widget (label, qty) VALUES ${rows}`);
+  // Declares the foreign key the relation contract reads; stays empty.
+  await exec(
+    'CREATE TABLE widget_note (id INT PRIMARY KEY, widget_id INT, FOREIGN KEY (widget_id) REFERENCES widget(id))',
+  );
   // The non-table kinds MySQL introspects (no indexes — names are per-table).
   await exec('CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10');
   await exec(

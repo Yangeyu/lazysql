@@ -66,6 +66,7 @@ beforeAll(async () => {
   // Seed via the adapter's own Queryable path (also exercises execute()).
   const queryable = asQueryable(source)!;
   const exec = (text: string) => queryable.execute(sql(text));
+  await exec('DROP TABLE IF EXISTS widget_note'); // child first: it references widget
   await exec('DROP TABLE IF EXISTS widget CASCADE'); // also drops its view/index/trigger
   await exec('DROP SEQUENCE IF EXISTS counter');
   await exec('DROP FUNCTION IF EXISTS inc(integer)');
@@ -75,6 +76,10 @@ beforeAll(async () => {
   );
   await exec(
     "INSERT INTO widget (label, qty) SELECT 'w' || g, g FROM generate_series(1, 25) g",
+  );
+  // Declares the foreign key the relation contract reads; stays empty.
+  await exec(
+    'CREATE TABLE widget_note (id int PRIMARY KEY, widget_id int REFERENCES widget(id))',
   );
   // The non-table kinds the catalog introspection + definition path must surface.
   await exec('CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10');
@@ -171,10 +176,6 @@ pgTest('a still-referenced delete throws a coded QueryError the dialect classifi
   // detail across the transactional write path (tx.execute wraps like execute),
   // and the dialect must parse the live wire format, not just fixtures.
   const q = asQueryable(source)!;
-  await q.execute(sql('DROP TABLE IF EXISTS widget_note'));
-  await q.execute(
-    sql('CREATE TABLE widget_note (id int PRIMARY KEY, widget_id int REFERENCES widget(id))'),
-  );
   await q.execute(sql('INSERT INTO widget_note VALUES (1, 5)'));
   try {
     let thrown: unknown;
@@ -192,7 +193,8 @@ pgTest('a still-referenced delete throws a coded QueryError the dialect classifi
     const kept = await q.execute(sql(`SELECT count(*) FROM widget WHERE id = $1`, [5]));
     expect(Number(kept.rows[0]?.[0])).toBe(1);
   } finally {
-    await q.execute(sql('DROP TABLE widget_note'));
+    // The seeded child table stays; only the row this test added goes away.
+    await q.execute(sql('DELETE FROM widget_note'));
   }
 });
 

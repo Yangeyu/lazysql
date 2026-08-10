@@ -12,10 +12,11 @@ import {
   asBulkIntrospectable,
   asDdlScriptable,
   asIntrospectable,
+  asRelationIntrospectable,
   type DataSource,
 } from '../../../domain/datasource/DataSource.ts';
 import { columnsOf, objectRefKey, sectionsFor } from '../../../domain/datasource/schema.ts';
-import type { ColumnDef, ObjectRef } from '../../../domain/datasource/schema.ts';
+import type { ColumnDef, ObjectRef, Relation } from '../../../domain/datasource/schema.ts';
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
 import { fromError } from '../appError.ts';
 import { runQuery } from '../../../application/usecases/RunQuery.ts';
@@ -66,18 +67,75 @@ const toFacts = (cols: readonly ColumnDef[]): ColumnFact[] =>
 const SCHEMA_CONTEXT_COLUMN_BUDGET = 1500;
 
 /**
+ * How far to walk declared foreign keys out from the table in view when
+ * deciding what is relevant. Two hops reaches a junction table's far side
+ * (insight → junction → evidence), which is where hand-written joins on a real
+ * schema stop being one-step. (docs/adr/0016)
+ */
+const RELATION_HOPS = 2;
+
+/**
+ * Tables connected to `focus` within `hops` declared foreign keys, keyed the
+ * same way the context keys tables. Edges are undirected: a join reads the same
+ * either way, so a parent is as reachable as a child.
+ */
+const reachableFrom = (
+  relations: readonly Relation[],
+  focusKey: string,
+  hops: number,
+): ReadonlySet<string> => {
+  const neighbours = new Map<string, string[]>();
+  const link = (a: string, b: string): void => {
+    const bucket = neighbours.get(a);
+    if (bucket) bucket.push(b);
+    else neighbours.set(a, [b]);
+  };
+  for (const r of relations) {
+    const from = objectRefKey(r.from);
+    const to = objectRefKey(r.to);
+    link(from, to);
+    link(to, from);
+  }
+
+  const seen = new Set([focusKey]);
+  let frontier = [focusKey];
+  for (let h = 0; h < hops && frontier.length > 0; h++) {
+    const next: string[] = [];
+    for (const t of frontier) {
+      for (const n of neighbours.get(t) ?? []) {
+        if (seen.has(n)) continue;
+        seen.add(n);
+        next.push(n);
+      }
+    }
+    frontier = next;
+  }
+  return seen;
+};
+
+/**
  * Project the completion catalog into the NL→SQL schema context: a namespaced
  * table carries its schema (`sales.orders`) so the model qualifies FROM the same
  * way the schema lists it; sources without namespaces stay bare.
  *
- * Tables are ordered by relevance — the focused table, then its schema, then the
- * rest by name — and taken until the column budget runs out. Ordering by name
- * within each band keeps the prompt stable across calls, so a regression in
- * generation quality is never an artefact of a reshuffled schema.
+ * Tables are ordered by relevance to the table in view — itself, then whatever
+ * declared foreign keys reach within `RELATION_HOPS`, then the rest of its own
+ * namespace, then everything else — and taken until the column budget runs out.
+ * Ordering by name within each band keeps the prompt stable across calls, so a
+ * regression in generation quality is never an artefact of a reshuffled schema.
  *
- * What doesn't fit is REPORTED, not silently dropped: the model is told how many
- * tables it hasn't seen and which schemas they live in, so it can say a request
- * needs one instead of inventing its columns. (docs/adr/0016 §2)
+ * When the source reports relations AND the user is on a table, that last band
+ * is not merely ranked last, it is DROPPED: measured on a real database, sending
+ * 12 related tables scored the same as sending all 61 while costing a tenth of
+ * the prompt, and the 49 dropped ones were another product's schema sharing the
+ * server. Without relations there is no evidence of relevance, so nothing is
+ * dropped and the budget rule stands alone. A source with no namespaces (SQLite)
+ * has one band-2 covering everything, so it keeps its whole schema either way.
+ *
+ * What doesn't fit — or falls outside that relevance — is REPORTED, not silently
+ * dropped: the model is told how many tables it hasn't seen and which schemas
+ * they live in, so it can say a request needs one instead of inventing its
+ * columns. (docs/adr/0016 §2)
  */
 const schemaContextFor = (
   cat: SchemaCatalog,
@@ -107,9 +165,21 @@ const schemaContextFor = (
   }
 
   const focusKey = focus ? objectRefKey(focus) : null;
-  const focusNs = focus?.namespace;
+  const reachable = focusKey
+    ? reachableFrom(cat.relations, focusKey, RELATION_HOPS)
+    : new Set<string>();
   const band = (t: (typeof all)[number]): number =>
-    t.name === focusKey ? 0 : focusNs !== undefined && t.namespace === focusNs ? 1 : 2;
+    t.name === focusKey
+      ? 0
+      : reachable.has(t.name)
+        ? 1
+        : focus && t.namespace === focus.namespace
+          ? 2
+          : 3;
+
+  // Relevance becomes a cut, not just an order, once there are declared edges to
+  // judge it by — otherwise every band is merely ranked and the budget decides.
+  const lastBand = focusKey && cat.relations.length > 0 ? 2 : 3;
 
   // Take from every namespace in turn rather than in one flat alphabetical run.
   // Under budget the order is cosmetic; over budget it decides what the model
@@ -126,10 +196,10 @@ const schemaContextFor = (
       const ns = t.namespace ?? '';
       const turn = seenPerNamespace.get(ns) ?? 0;
       seenPerNamespace.set(ns, turn + 1);
-      return { ...t, turn };
+      return { ...t, turn, band: band(t) };
     })
     .sort(
-      (a, b) => band(a) - band(b) || a.turn - b.turn || a.name.localeCompare(b.name),
+      (a, b) => a.band - b.band || a.turn - b.turn || a.name.localeCompare(b.name),
     );
 
   const tables: { name: string; columns: readonly ColumnFact[] }[] = [];
@@ -139,7 +209,10 @@ const schemaContextFor = (
   for (const t of ordered) {
     // The first table is always sent, even if it alone exceeds the budget — an
     // empty schema context is worse than an oversized one.
-    if (tables.length === 0 || spent + t.columns.length <= SCHEMA_CONTEXT_COLUMN_BUDGET) {
+    const fits =
+      tables.length === 0 ||
+      spent + t.columns.length <= SCHEMA_CONTEXT_COLUMN_BUDGET;
+    if (t.band <= lastBand && fits) {
       tables.push({ name: t.name, columns: t.columns });
       spent += t.columns.length;
     } else {
@@ -351,7 +424,23 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
           }
         }),
       );
-      set({ catalog: { schemas, tables, tablesBySchema, columnsByTable } });
+      // Edges are a bonus, never a precondition: a source without the capability
+      // (or whose catalog the connected role cannot read) still gets a catalog,
+      // and the context selection falls back to its layout-agnostic ordering.
+      const relationSource = asRelationIntrospectable(active);
+      const foreignKeys = relationSource
+        ? await relationSource.relations().catch(() => [])
+        : [];
+
+      set({
+        catalog: {
+          schemas,
+          tables,
+          tablesBySchema,
+          columnsByTable,
+          relations: foreignKeys,
+        },
+      });
     } catch {
       /* completion simply stays empty if introspection fails */
     }

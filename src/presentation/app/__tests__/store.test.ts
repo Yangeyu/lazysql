@@ -253,6 +253,7 @@ test('with no focused table nothing is withheld — there is no relevance to inf
         'public.projects': [{ name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true }],
         'mastra.threads': [{ name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true }],
       },
+      relations: [],
     },
     current: null,
   });
@@ -304,6 +305,7 @@ test('over the column budget, the focused table survives and the rest is reporte
       tables: ['orders', ...tablesBySchema.vendor!],
       tablesBySchema,
       columnsByTable: columnsByTable as never,
+      relations: [],
     },
     current: { namespace: 'app', name: 'orders', kind: 'table' },
   });
@@ -316,6 +318,71 @@ test('over the column budget, the focused table survives and the rest is reporte
   expect(sent).toBeLessThanOrEqual(1500);
   expect(input.schema.omitted?.tableCount).toBe(61 - input.schema.tables.length);
   expect(input.schema.omitted?.schemas).toEqual(['vendor']); // the gap is locatable
+});
+
+test('declared foreign keys narrow the context to what the focused table reaches', async () => {
+  // Two products sharing one server: the tables the user's table can actually
+  // join to, plus the rest of its own schema, go; the other product's schema is
+  // reported rather than sent. Without relations (the test above) nothing is cut
+  // — the narrowing is only as good as the evidence for it.
+  const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['app', 'vendor'],
+      tables: ['orders', 'order_items', 'products', 'notes', 'invoices', 'ledger'],
+      tablesBySchema: {
+        app: ['orders', 'order_items', 'products', 'notes'],
+        vendor: ['invoices', 'ledger'],
+      },
+      columnsByTable: {
+        'app.orders': [col],
+        'app.order_items': [col],
+        'app.products': [col],
+        'app.notes': [col],
+        'vendor.invoices': [col],
+        'vendor.ledger': [col],
+      },
+      relations: [
+        {
+          from: { namespace: 'app', name: 'order_items', kind: 'table' },
+          columns: ['order_id'],
+          to: { namespace: 'app', name: 'orders', kind: 'table' },
+          refColumns: ['id'],
+        },
+        {
+          from: { namespace: 'app', name: 'order_items', kind: 'table' },
+          columns: ['product_id'],
+          to: { namespace: 'app', name: 'products', kind: 'table' },
+          refColumns: ['id'],
+        },
+      ],
+    },
+    current: { namespace: 'app', name: 'orders', kind: 'table' },
+  });
+
+  await store.getState().generateFromNl('what sold most');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
+    'app.notes', // no foreign key of its own, but the user's schema is kept whole
+    'app.order_items', // one hop
+    'app.orders', // the table in view
+    'app.products', // two hops, through the junction
+  ]);
+  expect(input.schema.omitted).toEqual({ tableCount: 2, schemas: ['vendor'] });
 });
 
 test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {
@@ -447,7 +514,9 @@ test('cancelling NL generation aborts the request and ignores a late result', as
   store.getState().setQuery('SELECT keep_this_draft');
   // Catalog already built, so this case is about the in-flight provider request
   // rather than the wait that precedes it (covered by the next test).
-  store.setState({ catalog: { schemas: [], tables: [], tablesBySchema: {}, columnsByTable: {} } });
+  store.setState({
+    catalog: { schemas: [], tables: [], tablesBySchema: {}, columnsByTable: {}, relations: [] },
+  });
 
   const pending = store.getState().generateFromNl('replace the draft');
   expect(store.getState().mode).toBe('generating');

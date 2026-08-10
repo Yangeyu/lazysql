@@ -20,7 +20,7 @@
  * flow in from the `Dialect` strategy — see docs/ARCHITECTURE.md §4.3.
  */
 
-import type { ColumnDef } from '../../domain/datasource/schema.ts';
+import type { ColumnDef, Relation } from '../../domain/datasource/schema.ts';
 
 export interface SchemaCatalog {
   /** Schema/namespace names (e.g. public, mastra). Empty for schemaless sources. */
@@ -38,6 +38,11 @@ export interface SchemaCatalog {
    *  them, while the NL→SQL schema context needs the type / nullability /
    *  primary-key / enum facts that the same describe() already returned. */
   readonly columnsByTable: Readonly<Record<string, readonly ColumnDef[]>>;
+  /** Declared foreign keys, when the source can report them — the edges the
+   *  NL→SQL schema context walks to decide which tables are relevant to the
+   *  table in view. Empty when the source has no such capability; completion
+   *  itself does not use them. */
+  readonly relations: readonly Relation[];
 }
 
 export interface Completion {
@@ -170,7 +175,13 @@ const finish = (word: string, groups: string[][]): Completion => {
   return { word, candidates: [...new Set(candidates)].slice(0, 8) };
 };
 
-const EMPTY: SchemaCatalog = { schemas: [], tables: [], tablesBySchema: {}, columnsByTable: {} };
+const EMPTY: SchemaCatalog = {
+  schemas: [],
+  tables: [],
+  tablesBySchema: {},
+  columnsByTable: {},
+  relations: [],
+};
 
 /**
  * Candidates for the cursor at `caret` in `text` (defaults to end-of-text). The

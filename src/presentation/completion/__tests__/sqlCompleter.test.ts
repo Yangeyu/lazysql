@@ -17,6 +17,7 @@ const catalog: SchemaCatalog = {
     users: cols('id', 'name', 'email'),
     orders: cols('id', 'user_id', 'amount'),
   },
+  relations: [], // completion does not read them
 };
 
 test('suggests tables after FROM', () => {
@@ -96,6 +97,7 @@ const pg: SchemaCatalog = {
     orders: cols('id', 'amount'),
     threads: cols('id', 'title'),
   },
+  relations: [],
 };
 
 test('suggests schema names alongside tables after FROM', () => {

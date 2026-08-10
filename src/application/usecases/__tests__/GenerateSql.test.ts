@@ -41,7 +41,64 @@ test('forwards the caller cancellation signal to the generator port', async () =
   };
   const controller = new AbortController();
 
-  await generateSql(generator, input, controller.signal);
+  await generateSql(generator, input, { signal: controller.signal });
 
   expect(received).toBe(controller.signal);
+});
+
+test('a request for missing tables is served once, then the retry must answer', async () => {
+  // The whole point of the follow-up is that the model stops substituting a
+  // similar-looking table. Serving it must therefore (1) actually add what it
+  // asked for and (2) close the door, so an unsatisfiable model still answers.
+  const seen: { tables: string[]; canAsk: boolean | undefined }[] = [];
+  const generator: SqlGenerator = {
+    generate: async (i) => {
+      seen.push({
+        tables: i.schema.tables.map((t) => t.name),
+        canAsk: i.canRequestTables,
+      });
+      return seen.length === 1
+        ? { needTables: ['vendor.invoices'] }
+        : { sql: 'SELECT 1 FROM vendor.invoices', explanation: '' };
+    },
+  };
+  let asked: readonly string[] = [];
+
+  const r = unwrap(
+    await generateSql(
+      generator,
+      { ...input, schema: { tables: [], omitted: { tableCount: 3, schemas: ['vendor'] } } },
+      {
+        lookup: async (names) => {
+          asked = names;
+          return [{ name: 'vendor.invoices', columns: [] }];
+        },
+      },
+    ),
+  );
+
+  expect(asked).toEqual(['vendor.invoices']);
+  expect(seen[0]).toEqual({ tables: [], canAsk: true });
+  expect(seen[1]).toEqual({ tables: ['vendor.invoices'], canAsk: false });
+  expect(r.sql).toBe('SELECT 1 FROM vendor.invoices');
+});
+
+test('without a lookup the generator is never offered the follow-up', async () => {
+  let canAsk: boolean | undefined = true;
+  const generator: SqlGenerator = {
+    generate: async (i) => {
+      canAsk = i.canRequestTables;
+      return { sql: 'SELECT 1', explanation: '' };
+    },
+  };
+  await generateSql(generator, input);
+  expect(canAsk).toBe(false);
+});
+
+test('a generator that asks again instead of answering fails loudly', async () => {
+  const generator: SqlGenerator = {
+    generate: async () => ({ needTables: ['whatever'] }),
+  };
+  const r = await generateSql(generator, input, { lookup: async () => [] });
+  expect(r.ok).toBe(false);
 });

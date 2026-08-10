@@ -75,6 +75,14 @@ const SCHEMA_CONTEXT_COLUMN_BUDGET = 1500;
 const RELATION_HOPS = 2;
 
 /**
+ * How many omitted table NAMES to list. A name costs a fraction of a table's
+ * columns, so listing them restores "the model knows what exists" for a
+ * fraction of what sending them cost — but on a schema with thousands of tables
+ * even names add up, and past some point a list is no longer navigable anyway.
+ */
+const OMITTED_NAME_LIMIT = 400;
+
+/**
  * Tables connected to `focus` within `hops` declared foreign keys, keyed the
  * same way the context keys tables. Edges are undirected: a join reads the same
  * either way, so a parent is as reachable as a child.
@@ -233,6 +241,7 @@ const schemaContextFor = (
 
   const tables: { name: string; columns: readonly ColumnFact[] }[] = [];
   const omittedSchemas = new Set<string>();
+  const omittedNames: string[] = [];
   let spent = 0;
   let omittedCount = 0;
   for (const t of ordered) {
@@ -247,12 +256,20 @@ const schemaContextFor = (
     } else {
       omittedCount += 1;
       if (t.namespace !== undefined) omittedSchemas.add(t.namespace);
+      if (omittedNames.length < OMITTED_NAME_LIMIT) omittedNames.push(t.name);
     }
   }
 
   return omittedCount === 0
     ? { tables }
-    : { tables, omitted: { tableCount: omittedCount, schemas: [...omittedSchemas].sort() } };
+    : {
+        tables,
+        omitted: {
+          tableCount: omittedCount,
+          schemas: [...omittedSchemas].sort(),
+          names: omittedNames.sort(),
+        },
+      };
 };
 
 /** Presentation wording for a structured danger kind — the dialog headline. */
@@ -476,6 +493,63 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     }
   };
 
+  /**
+   * Serve the generator's follow-up: turn the names it asked for into schema
+   * entries. Resolution is from the catalog, which already holds every table's
+   * columns — the trim is a choice about what to SEND, not about what is known,
+   * so the answer costs no database round trip. Only a table beyond the
+   * catalog's describe limit needs one.
+   *
+   * A name that resolves to nothing is silently absent: the retry is told what
+   * is still missing and answers (or declines) with that in hand.
+   */
+  const resolveTables = async (
+    names: readonly string[],
+  ): Promise<SchemaContext['tables']> => {
+    const cat = get().catalog;
+    if (!cat) return [];
+    const active = source();
+    const introspectable = active ? asIntrospectable(active) : null;
+
+    // The model may write the name quoted, qualified, or bare; compare on the
+    // bare characters so `"vendor"."invoices"` and `invoices` both land.
+    const plain = (s: string): string => s.replace(/["`\s]/g, '').toLowerCase();
+    const keyOf = (raw: string): string | null => {
+      const wanted = plain(raw);
+      for (const [ns, names_] of Object.entries(cat.tablesBySchema)) {
+        for (const n of names_) {
+          if (plain(`${ns}.${n}`) === wanted || plain(n) === wanted) {
+            return `${ns}.${n}`;
+          }
+        }
+      }
+      return cat.tables.find((t) => plain(t) === wanted) ?? null;
+    };
+
+    const out: { name: string; columns: readonly ColumnFact[] }[] = [];
+    for (const raw of names) {
+      const key = keyOf(raw);
+      if (key === null) continue;
+      const cached = cat.columnsByTable[key];
+      if (cached && cached.length > 0) {
+        out.push({ name: key, columns: toFacts(cached) });
+        continue;
+      }
+      if (!introspectable) continue;
+      const dot = key.indexOf('.');
+      const ref: ObjectRef =
+        dot > 0
+          ? { namespace: key.slice(0, dot), name: key.slice(dot + 1), kind: 'table' }
+          : { name: key, kind: 'table' };
+      try {
+        out.push({ name: key, columns: toFacts(columnsOf(await introspectable.describe(ref))) });
+      } catch {
+        /* a table we cannot describe is simply not offered */
+      }
+    }
+    return out;
+  };
+
   /** The build currently in flight, so a second caller joins it instead of
    *  starting a rival one. Cleared on settle: a later call after a failed build
    *  should retry, not inherit the failure. */
@@ -675,11 +749,13 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const focus = current ? objectRefKey(current) : undefined;
       const profile = activeProfile();
       const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
-      const r = await generateSql(
-        generator,
-        { nl, schema, dialect, focus },
-        controller.signal,
-      );
+      const r = await generateSql(generator, { nl, schema, dialect, focus }, {
+        signal: controller.signal,
+        // Only offer the follow-up when something was actually held back —
+        // with the whole schema sent there is nothing to ask for, and the
+        // extra tool would only buy a chance of a needless second round trip.
+        ...(schema.omitted ? { lookup: resolveTables } : {}),
+      });
       // Cancellation or a replacement request revokes this run's ownership.
       // Some providers may still settle after abort; such a result is stale.
       if (generationAbort !== controller) return;

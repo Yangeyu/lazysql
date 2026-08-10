@@ -14,9 +14,15 @@
 import type {
   SqlGenerator,
   GenerateInput,
-  GeneratedSql,
+  GenerateOutcome,
 } from '../../../application/ports/SqlGenerator.ts';
-import { buildSystemPrompt, buildUserPrompt } from '../prompt.ts';
+import {
+  buildSystemPrompt,
+  buildUserPrompt,
+  parseRequestedTables,
+  REQUEST_TABLES_DESCRIPTION,
+  REQUEST_TABLES_PARAMETERS,
+} from '../prompt.ts';
 import { cleanGeneratedSql } from '../sqlText.ts';
 
 export interface OpenAiCompatibleConfig {
@@ -34,7 +40,7 @@ interface ChatCompletion {
     readonly message?: {
       readonly content?: string | null;
       readonly tool_calls?: ReadonlyArray<{
-        readonly function?: { readonly arguments?: string };
+        readonly function?: { readonly name?: string; readonly arguments?: string };
       }>;
     };
   }>;
@@ -60,6 +66,15 @@ const EMIT_SQL_TOOL = {
   },
 } as const;
 
+const REQUEST_TABLES_TOOL = {
+  type: 'function',
+  function: {
+    name: 'request_tables',
+    description: REQUEST_TABLES_DESCRIPTION,
+    parameters: REQUEST_TABLES_PARAMETERS,
+  },
+} as const;
+
 export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
   // Public diagnostics (provider/model/baseURL); the apiKey stays private.
   readonly provider: string;
@@ -74,7 +89,7 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
     this.apiKey = cfg.apiKey;
   }
 
-  async generate(input: GenerateInput, signal?: AbortSignal): Promise<GeneratedSql> {
+  async generate(input: GenerateInput, signal?: AbortSignal): Promise<GenerateOutcome> {
     const res = await fetch(`${this.baseURL}/chat/completions`, {
       method: 'POST',
       signal,
@@ -85,10 +100,15 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
       body: JSON.stringify({
         model: this.model,
         messages: [
-          { role: 'system', content: buildSystemPrompt(input.dialect) },
+          {
+            role: 'system',
+            content: buildSystemPrompt(input.dialect, input.canRequestTables),
+          },
           { role: 'user', content: buildUserPrompt(input) },
         ],
-        tools: [EMIT_SQL_TOOL],
+        tools: input.canRequestTables
+          ? [EMIT_SQL_TOOL, REQUEST_TABLES_TOOL]
+          : [EMIT_SQL_TOOL],
         // `auto`, not a forced object: reasoning/"thinking" models (e.g. Qwen3
         // on DashScope) reject `tool_choice: required|object` with HTTP 400
         // ("does not support being set to required or object in thinking mode").
@@ -108,7 +128,19 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
     const data = (await res.json()) as ChatCompletion;
     const message = data.choices?.[0]?.message;
 
-    const args = message?.tool_calls?.[0]?.function?.arguments;
+    const call = message?.tool_calls?.[0]?.function;
+    if (call?.name === 'request_tables') {
+      // Guarded on the input, not just on the name: `tool_choice: 'auto'` means
+      // a model can call anything it remembers, and returning a request the
+      // caller never offered to serve would strand the whole generation.
+      const needTables = input.canRequestTables
+        ? parseRequestedTables(call.arguments ?? '{}')
+        : [];
+      if (needTables.length > 0) return { needTables };
+      throw new Error(`${this.provider} asked for tables instead of returning SQL`);
+    }
+
+    const args = call?.arguments;
     if (args) {
       const out = JSON.parse(args) as { sql?: string; explanation?: string };
       // Cleaned even here: models append their reasoning INSIDE the sql argument

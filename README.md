@@ -260,6 +260,8 @@ The provider is isolated behind the `SqlGenerator` port; **without an API key, `
 
 **Which tables are sent.** Any table **you name in the question** is always sent — matched on whole identifier tokens, so `orders` finds `orders` without `order` dragging in `order_items`. Beyond that, with a table open lazysql starts from it and follows **declared foreign keys** two hops out, then adds the rest of that table's own schema; everything else is reported by name and count instead ("*151 further table(s) exist … say so instead of guessing*"). On a real database sharing a server with a framework's own schema, that is 17 tables instead of 168 for better answers. Sources that can't report foreign keys (or databases that declare none) are unaffected: nothing is dropped, and a column budget trims only if the whole schema won't fit. With no table open, everything within that budget is sent.
 
+**When the guess is wrong.** Tables that weren't sent are still listed *by name*, and the model can ask for any of them instead of answering from a table that merely looks similar — lazysql fills in that table's columns and asks once more. Exactly once, and only when something was held back, so an ordinary question is still a single round trip.
+
 `config.yml`:
 
 ```yaml

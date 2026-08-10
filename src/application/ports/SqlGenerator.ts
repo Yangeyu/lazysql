@@ -39,6 +39,13 @@ export interface SchemaContext {
     readonly tableCount: number;
     /** Namespaces the omitted tables belong to, so the gap is locatable. */
     readonly schemas: readonly string[];
+    /**
+     * Names of the omitted tables — no columns, which is what made them
+     * expensive. A generator allowed to ask for one can then name a table that
+     * EXISTS: told only a count, it guesses a plausible name and the request
+     * resolves to nothing. May be truncated on a very large schema.
+     */
+    readonly names?: readonly string[];
   };
 }
 
@@ -47,6 +54,13 @@ export interface GenerateInput {
   readonly schema: SchemaContext;
   /** Human-readable dialect label, e.g. "PostgreSQL". */
   readonly dialect: string;
+  /**
+   * Whether the caller can serve a follow-up request for tables that were not
+   * sent. Absent or false means it cannot, and the generator must answer with
+   * SQL — offering the model a request it will never get an answer to would
+   * turn a mediocre answer into no answer at all.
+   */
+  readonly canRequestTables?: boolean;
   /**
    * The table the user is currently viewing, qualified when a namespace is
    * known (e.g. "public.orders"). A hint, not a constraint: the model should
@@ -61,8 +75,28 @@ export interface GeneratedSql {
   readonly explanation: string;
 }
 
+/**
+ * The generator declining to guess: the request needs tables it was not shown,
+ * and it names them. Only ever returned when `GenerateInput.canRequestTables`
+ * said the caller can answer.
+ *
+ * This exists because the schema context is a bet on relevance. When the bet
+ * misses, the measured failure is not a hallucinated table — it is a plausible
+ * substitute built from the tables that WERE sent, with the assumption buried in
+ * the explanation. Asking is the only way to tell that case from a real answer.
+ */
+export interface TableRequest {
+  readonly needTables: readonly string[];
+}
+
+export type GenerateOutcome = GeneratedSql | TableRequest;
+
+export const isTableRequest = (o: GenerateOutcome): o is TableRequest =>
+  'needTables' in o;
+
 export interface SqlGenerator {
-  /** Generate one reviewed SQL draft. `signal` cancels the provider request;
+  /** Generate one reviewed SQL draft, or — when the input allows it — ask for
+   *  tables it was not shown. `signal` cancels the provider request;
    *  implementations must not turn cancellation into a successful result. */
-  generate(input: GenerateInput, signal?: AbortSignal): Promise<GeneratedSql>;
+  generate(input: GenerateInput, signal?: AbortSignal): Promise<GenerateOutcome>;
 }

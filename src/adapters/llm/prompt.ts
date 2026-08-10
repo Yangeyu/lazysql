@@ -42,10 +42,20 @@ const quoterFor = (dialect: string): Quote => {
 const quotePath = (quote: Quote, path: string): string =>
   path.split('.').map(quote).join('.');
 
-export const buildSystemPrompt = (dialect: string): string =>
+export const buildSystemPrompt = (
+  dialect: string,
+  canRequestTables = false,
+): string =>
   `You are a SQL expert for ${dialect}. Given a database schema and a request in
 natural language, produce a single correct, runnable ${dialect} SQL statement.
-Rules:
+Rules:${
+    canRequestTables
+      ? `
+- If the request needs a table that is NOT listed in the schema, call
+  request_tables with its name instead of answering from a similar-looking table
+  you were shown. Substituting one silently is worse than asking.`
+      : ''
+  }
 - Use only tables and columns present in the provided schema.
 - Copy each identifier exactly as it appears in the schema, including its schema
   qualifier and any quote characters — a quoted name is case-sensitive and fails
@@ -60,6 +70,44 @@ Rules:
 - Do not wrap the SQL in markdown fences.
 - Explain what you ASSUMED — a join key, an enum value, a date range you had to
   pick — in one or two sentences. Do not restate what the SQL does.`;
+
+/**
+ * Parameters of the follow-up request, shared so both providers describe it in
+ * the same words — only the wrapper differs per wire format (OpenAI nests it
+ * under `function`, Anthropic under `input_schema`).
+ */
+export const REQUEST_TABLES_PARAMETERS = {
+  // `type` is pinned to the literal because Anthropic's Tool demands it; the
+  // rest stays mutable because its `required` is a plain string[].
+  type: 'object' as const,
+  properties: {
+    tables: {
+      type: 'array',
+      items: { type: 'string' },
+      description:
+        'Names of the tables the request needs but the schema does not list.',
+    },
+  },
+  required: ['tables'],
+  additionalProperties: false,
+};
+
+export const REQUEST_TABLES_DESCRIPTION =
+  'Ask for tables that were not listed, instead of answering from a table that only looks similar.';
+
+/** Read the `tables` argument of a `request_tables` call, ignoring anything the
+ *  model added. Empty means it asked for nothing usable — the caller treats that
+ *  as no request rather than an error. */
+export const parseRequestedTables = (rawArguments: unknown): string[] => {
+  const parsed =
+    typeof rawArguments === 'string'
+      ? (JSON.parse(rawArguments) as unknown)
+      : rawArguments;
+  const tables = (parsed as { tables?: unknown } | null)?.tables;
+  return Array.isArray(tables)
+    ? tables.map(String).filter((t) => t.trim() !== '')
+    : [];
+};
 
 const renderColumn = (c: ColumnFact, quote: Quote): string => {
   const bits = [quote(c.name), c.type];
@@ -88,10 +136,18 @@ export const buildUserPrompt = (input: GenerateInput): string => {
     ? `\n\nThe user is currently viewing table: ${quotePath(quote, input.focus)}. Favour it when the request is ambiguous about which table, unless the request names another.`
     : '';
   const cut = input.schema.omitted;
+  // The names are only worth their tokens when the model can act on them — with
+  // no follow-up available, knowing a name it cannot get columns for changes
+  // nothing about the SQL it can write.
+  const names =
+    input.canRequestTables && cut?.names?.length
+      ? `\n\nTheir names are: ${cut.names.map((n) => quotePath(quote, n)).join(', ')}.` +
+        ` Their columns were not sent — call request_tables for any you need.`
+      : '';
   const omitted = cut
     ? `\n\n${cut.tableCount} further table(s) exist but were not listed${
         cut.schemas.length > 0 ? ` (schemas: ${cut.schemas.join(', ')})` : ''
-      }. If the request needs one of them, say so instead of guessing its columns.`
+      }. If the request needs one of them, say so instead of guessing its columns.${names}`
     : '';
   return `Schema:\n${renderSchema(input.schema.tables, quote)}${focus}${omitted}\n\nRequest: ${input.nl}`;
 };

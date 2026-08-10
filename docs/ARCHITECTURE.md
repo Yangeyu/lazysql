@@ -163,18 +163,23 @@ SqlDataSource ──持有──▶ Dialect (接口)
 // application/ports/SqlGenerator.ts
 interface SqlGenerator {
   generate(input: {
-    nl: string             // 用户自然语言
-    schema: SchemaContext  // 表 → ColumnFact[]（名/类型/主键/可空/枚举值）+ 被略去的 schema 名单
-    dialect: string        // 方言标签，如 "PostgreSQL"
-    focus?: string         // 当前浏览的表（歧义时的偏好）
-  }, signal?: AbortSignal): Promise<GeneratedSql> // cooperative provider cancellation
+    nl: string                  // 用户自然语言
+    schema: SchemaContext       // 表 → ColumnFact[]（名/类型/主键/可空/枚举值）+ 未送出的表名单
+    dialect: string             // 方言标签，如 "PostgreSQL"
+    focus?: string              // 当前浏览的表（歧义时的偏好）
+    canRequestTables?: boolean  // 调用方能否兑现「我还需要某张表」
+  }, signal?: AbortSignal): Promise<GeneratedSql | TableRequest> // cooperative cancellation
 }
 ```
 
 `SchemaContext` 是补全用的 `SchemaCatalog` 的**投影**，不是它本身：补全只要名字，生成 SQL 还要类型、
-主键、可空与枚举取值（枚举字面量往往是领域词，模型无从猜起）。裁剪**按列预算**而非 schema 布局：
-装得下就整库全发，装不下才按「聚焦表 → 其所在 schema → 其余（各命名空间轮转）」取，
-未装下的部分报告数量与所属 schema。**外键关系未纳入**——实测对生成准确率无增益，见 adr/0016。
+主键、可空与枚举取值（枚举字面量往往是领域词，模型无从猜起）。选表按
+「**问题点名的表** → 聚焦表 → 沿已声明外键 2 跳 → 聚焦表所在命名空间」，其余只报**表名**（列不发），
+列预算仍是上限。**关系是导航依据，不是 prompt 内容**——把关系图写给模型看实测无增益，见 adr/0016。
+
+返回值是联合而非单一形状：模型可以答「这个请求需要一张你没给我的表」并点名。用例
+（`GenerateSql`）兑现一次——从已在内存的 catalog 取列，必要时才 `describe` 一次——然后**关掉追问**
+重发。上限一轮：TUI 里第二次往返已可感知，第三次就是卡住。
 
 catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在构建未完成时会 join 进行中的构建，
 而不是拿空 schema 去问模型——后者在大库上曾是常态而非边缘情况（实测 168 表库构建耗时 10.4s，

@@ -382,7 +382,12 @@ test('declared foreign keys narrow the context to what the focused table reaches
     'app.orders', // the table in view
     'app.products', // two hops, through the junction
   ]);
-  expect(input.schema.omitted).toEqual({ tableCount: 2, schemas: ['vendor'] });
+  expect(input.schema.omitted).toEqual({
+    tableCount: 2,
+    schemas: ['vendor'],
+    // Names cost a fraction of columns and are what makes a follow-up answerable.
+    names: ['vendor.invoices', 'vendor.ledger'],
+  });
 });
 
 test('a table the question names is sent even when nothing relates it to the focus', async () => {
@@ -434,7 +439,11 @@ test('a table the question names is sent even when nothing relates it to the foc
     'app.orders',
     'vendor.invoices', // named outright, so it survives the relevance cut
   ]);
-  expect(input.schema.omitted).toEqual({ tableCount: 1, schemas: ['vendor'] });
+  expect(input.schema.omitted).toEqual({
+    tableCount: 1,
+    schemas: ['vendor'],
+    names: ['vendor.ledger'],
+  });
 });
 
 test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {

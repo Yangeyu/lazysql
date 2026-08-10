@@ -114,15 +114,42 @@ const reachableFrom = (
 };
 
 /**
+ * Tables the question names outright. Matching is on whole identifier TOKENS,
+ * not substrings: the question is split on everything that cannot be part of a
+ * SQL identifier — which makes CJK text a separator too — so `orders` in "有多少
+ * orders" matches while `order` inside `order_items` does not. A qualified name
+ * (`vendor.invoices`) is matched as written.
+ *
+ * Being named is stronger evidence of relevance than any graph distance, so a
+ * mentioned table is pinned regardless of where the relation walk reaches.
+ */
+const mentionedIn = (
+  question: string,
+  tables: readonly { name: string; namespace?: string }[],
+): ReadonlySet<string> => {
+  const text = question.toLowerCase();
+  const tokens = new Set(text.match(/[a-z_][a-z0-9_]*/g) ?? []);
+  const named = new Set<string>();
+  for (const t of tables) {
+    const bare = t.namespace ? t.name.slice(t.namespace.length + 1) : t.name;
+    if (tokens.has(bare.toLowerCase()) || text.includes(t.name.toLowerCase())) {
+      named.add(t.name);
+    }
+  }
+  return named;
+};
+
+/**
  * Project the completion catalog into the NL→SQL schema context: a namespaced
  * table carries its schema (`sales.orders`) so the model qualifies FROM the same
  * way the schema lists it; sources without namespaces stay bare.
  *
- * Tables are ordered by relevance to the table in view — itself, then whatever
- * declared foreign keys reach within `RELATION_HOPS`, then the rest of its own
- * namespace, then everything else — and taken until the column budget runs out.
- * Ordering by name within each band keeps the prompt stable across calls, so a
- * regression in generation quality is never an artefact of a reshuffled schema.
+ * Tables are ordered by relevance to the question and to the table in view —
+ * the table itself and any the question names, then whatever declared foreign
+ * keys reach within `RELATION_HOPS`, then the rest of its own namespace, then
+ * everything else — and taken until the column budget runs out. Ordering by name
+ * within each band keeps the prompt stable across calls, so a regression in
+ * generation quality is never an artefact of a reshuffled schema.
  *
  * When the source reports relations AND the user is on a table, that last band
  * is not merely ranked last, it is DROPPED: measured on a real database, sending
@@ -140,6 +167,7 @@ const reachableFrom = (
 const schemaContextFor = (
   cat: SchemaCatalog,
   focus?: ObjectRef | null,
+  question = '',
 ): SchemaContext => {
   const namespaced = new Set<string>();
   const all: {
@@ -165,11 +193,12 @@ const schemaContextFor = (
   }
 
   const focusKey = focus ? objectRefKey(focus) : null;
+  const named = mentionedIn(question, all);
   const reachable = focusKey
     ? reachableFrom(cat.relations, focusKey, RELATION_HOPS)
     : new Set<string>();
   const band = (t: (typeof all)[number]): number =>
-    t.name === focusKey
+    t.name === focusKey || named.has(t.name)
       ? 0
       : reachable.has(t.name)
         ? 1
@@ -641,7 +670,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       if (generationAbort !== controller) return;
       const schema: SchemaContext = (() => {
         const cat = get().catalog;
-        return cat ? schemaContextFor(cat, current) : { tables: [] };
+        return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
       })();
       const focus = current ? objectRefKey(current) : undefined;
       const profile = activeProfile();

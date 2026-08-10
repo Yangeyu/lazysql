@@ -385,6 +385,58 @@ test('declared foreign keys narrow the context to what the focused table reaches
   expect(input.schema.omitted).toEqual({ tableCount: 2, schemas: ['vendor'] });
 });
 
+test('a table the question names is sent even when nothing relates it to the focus', async () => {
+  // Relevance by relation is a guess about what the question needs; naming the
+  // table is not. Whole-token matching keeps `order_items` from being pulled in
+  // by the word "order", and makes CJK text a separator rather than a haystack.
+  const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['app', 'vendor'],
+      tables: ['orders', 'order_items', 'invoices', 'ledger'],
+      tablesBySchema: { app: ['orders', 'order_items'], vendor: ['invoices', 'ledger'] },
+      columnsByTable: {
+        'app.orders': [col],
+        'app.order_items': [col],
+        'vendor.invoices': [col],
+        'vendor.ledger': [col],
+      },
+      relations: [
+        {
+          from: { namespace: 'app', name: 'order_items', kind: 'table' },
+          columns: ['order_id'],
+          to: { namespace: 'app', name: 'orders', kind: 'table' },
+          refColumns: ['id'],
+        },
+      ],
+    },
+    current: { namespace: 'app', name: 'orders', kind: 'table' },
+  });
+
+  await store.getState().generateFromNl('把 invoices 里的金额汇总一下');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
+    'app.order_items',
+    'app.orders',
+    'vendor.invoices', // named outright, so it survives the relevance cut
+  ]);
+  expect(input.schema.omitted).toEqual({ tableCount: 1, schemas: ['vendor'] });
+});
+
 test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {
   const generator: SqlGenerator = {
     generate: async () => ({ sql: 'SELECT 1', explanation: 'one' }),

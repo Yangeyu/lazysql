@@ -17,6 +17,7 @@ import type {
   GeneratedSql,
 } from '../../../application/ports/SqlGenerator.ts';
 import { buildSystemPrompt, buildUserPrompt } from '../prompt.ts';
+import { cleanGeneratedSql } from '../sqlText.ts';
 
 export interface OpenAiCompatibleConfig {
   readonly apiKey: string;
@@ -58,12 +59,6 @@ const EMIT_SQL_TOOL = {
     },
   },
 } as const;
-
-const stripFences = (s: string): string =>
-  s
-    .replace(/^```(?:sql)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
 
 export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
   // Public diagnostics (provider/model/baseURL); the apiKey stays private.
@@ -116,14 +111,17 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
     const args = message?.tool_calls?.[0]?.function?.arguments;
     if (args) {
       const out = JSON.parse(args) as { sql?: string; explanation?: string };
-      if (!out.sql) throw new Error('model returned an empty SQL statement');
-      return { sql: out.sql, explanation: out.explanation ?? '' };
+      // Cleaned even here: models append their reasoning INSIDE the sql argument
+      // often enough that the typed path is no safer than the text one.
+      const sql = out.sql ? cleanGeneratedSql(out.sql) : '';
+      if (!sql) throw new Error('model returned an empty SQL statement');
+      return { sql, explanation: out.explanation ?? '' };
     }
 
     // Fallback: some OpenAI-compatible models ignore forced tool_choice and put
     // the SQL straight in the message content. Salvage it rather than fail hard.
     const content = message?.content?.trim();
-    if (content) return { sql: stripFences(content), explanation: '' };
+    if (content) return { sql: cleanGeneratedSql(content), explanation: '' };
 
     throw new Error(`${this.provider} did not return SQL`);
   }

@@ -1,22 +1,30 @@
 import { test, expect } from 'bun:test';
 import { buildUserPrompt, buildSystemPrompt } from '../prompt.ts';
-import type { GenerateInput } from '../../../application/ports/SqlGenerator.ts';
+import type { ColumnFact, GenerateInput } from '../../../application/ports/SqlGenerator.ts';
+
+const col = (name: string, over: Partial<ColumnFact> = {}): ColumnFact => ({
+  name,
+  type: 'text',
+  nullable: true,
+  primaryKey: false,
+  ...over,
+});
 
 const base: GenerateInput = {
   nl: 'latest 10 rows',
   dialect: 'PostgreSQL',
   schema: {
     tables: [
-      { name: 'orders', columns: ['id', 'total'] },
-      { name: 'users', columns: ['id', 'name'] },
+      { name: 'orders', columns: [col('id'), col('total')] },
+      { name: 'users', columns: [col('id'), col('name')] },
     ],
   },
 };
 
 test('renders the schema and the request', () => {
   const p = buildUserPrompt(base);
-  expect(p).toContain('orders(id, total)');
-  expect(p).toContain('users(id, name)');
+  expect(p).toContain('orders(id text, total text)');
+  expect(p).toContain('users(id text, name text)');
   expect(p).toContain('Request: latest 10 rows');
 });
 
@@ -32,27 +40,27 @@ test('without a focus, no current-table line is emitted', () => {
 test('mixed-case identifiers are quoted so the model keeps their exact case', () => {
   const p = buildUserPrompt({
     ...base,
-    schema: { tables: [{ name: 'mastra_messages', columns: ['content', 'createdAt'] }] },
+    schema: { tables: [{ name: 'mastra_messages', columns: [col('content'), col('createdAt')] }] },
   });
   // A bare `createdAt` would fold to `createdat` in Postgres and fail.
-  expect(p).toContain('mastra_messages(content, "createdAt")');
+  expect(p).toContain('mastra_messages(content text, "createdAt" text)');
 });
 
 test('a mixed-case table name is quoted too', () => {
   const p = buildUserPrompt({
     ...base,
-    schema: { tables: [{ name: 'User', columns: ['id'] }] },
+    schema: { tables: [{ name: 'User', columns: [col('id')] }] },
   });
-  expect(p).toContain('"User"(id)');
+  expect(p).toContain('"User"(id text)');
 });
 
 test('MySQL quotes with backticks', () => {
   const p = buildUserPrompt({
     ...base,
     dialect: 'MySQL',
-    schema: { tables: [{ name: 'orders', columns: ['id', 'createdAt'] }] },
+    schema: { tables: [{ name: 'orders', columns: [col('id'), col('createdAt')] }] },
   });
-  expect(p).toContain('orders(id, `createdAt`)');
+  expect(p).toContain('orders(id text, `createdAt` text)');
 });
 
 test('a schema-qualified focus is quoted per segment, not as a whole', () => {
@@ -64,25 +72,92 @@ test('a schema-qualified table name renders qualified, each segment quoted as ne
   const p = buildUserPrompt({
     ...base,
     schema: {
-      tables: [{ name: 'mastra.mastra_messages', columns: ['createdAt'] }],
+      tables: [{ name: 'mastra.mastra_messages', columns: [col('createdAt')] }],
     },
   });
   // Whole thing must NOT collapse to "mastra.mastra_messages"; each segment is
   // judged on its own — bare schema, quoted mixed-case column.
-  expect(p).toContain('mastra.mastra_messages("createdAt")');
+  expect(p).toContain('mastra.mastra_messages("createdAt" text)');
   expect(p).not.toContain('"mastra.mastra_messages"');
 });
 
 test('a mixed-case schema is quoted independently of its table', () => {
   const p = buildUserPrompt({
     ...base,
-    schema: { tables: [{ name: 'MySchema.orders', columns: ['id'] }] },
+    schema: { tables: [{ name: 'MySchema.orders', columns: [col('id')] }] },
   });
-  expect(p).toContain('"MySchema".orders(id)');
+  expect(p).toContain('"MySchema".orders(id text)');
 });
 
 test('the system prompt instructs the model to preserve identifier quoting', () => {
   expect(buildSystemPrompt('PostgreSQL')).toContain(
     'Copy each identifier exactly as it appears in the schema',
   );
+});
+
+// ── column facts: what the model can no longer only guess at ──
+
+test('a column carries its type, key role and nullability', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      tables: [
+        {
+          name: 'projects',
+          columns: [
+            col('id', { type: 'uuid', nullable: false, primaryKey: true }),
+            col('name', { type: 'text', nullable: false }),
+            col('description', { type: 'text' }),
+          ],
+        },
+      ],
+    },
+  });
+  // PK implies NOT NULL — stating both would be noise in every single row.
+  expect(p).toContain('projects(id uuid PK, name text NOT NULL, description text)');
+});
+
+test('enum values are rendered verbatim, so the model cannot invent a translation', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      tables: [
+        {
+          name: 'insight_cards',
+          columns: [col('evidence_completeness', { enumValues: ['低', '中', '高'] })],
+        },
+      ],
+    },
+  });
+  expect(p).toContain("insight_cards(evidence_completeness text ['低','中','高'])");
+});
+
+test('what the budget cut is reported rather than silently dropped', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: { ...base.schema, omitted: { tableCount: 4960, schemas: ['archive', 'vendor'] } },
+  });
+  expect(p).toContain('4960 further table(s) exist but were not listed');
+  expect(p).toContain('(schemas: archive, vendor)');
+  expect(p).toContain('say so instead of guessing');
+});
+
+test('a schemaless source reports the count without a schema list', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: { ...base.schema, omitted: { tableCount: 12, schemas: [] } },
+  });
+  expect(p).toContain('12 further table(s) exist');
+  expect(p).not.toContain('(schemas:');
+});
+
+test('no omission line when everything was sent', () => {
+  expect(buildUserPrompt(base)).not.toContain('were not listed');
+});
+
+test('the system prompt explains the column notation and asks for assumptions', () => {
+  const s = buildSystemPrompt('PostgreSQL');
+  expect(s).toContain('the only values an enum column accepts');
+  expect(s).toContain('resolved with a subquery rather'); // no invented FK literals
+  expect(s).toContain('Explain what you ASSUMED');
 });

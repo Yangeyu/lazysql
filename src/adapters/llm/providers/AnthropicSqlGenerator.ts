@@ -15,6 +15,7 @@ import type {
   GeneratedSql,
 } from '../../../application/ports/SqlGenerator.ts';
 import { buildSystemPrompt, buildUserPrompt } from '../prompt.ts';
+import { cleanGeneratedSql } from '../sqlText.ts';
 
 const DEFAULT_MODEL = 'claude-opus-4-8';
 
@@ -62,7 +63,8 @@ export class AnthropicSqlGenerator implements SqlGenerator {
       throw new Error('model did not return SQL');
     }
     const out = block.input as { sql?: string; explanation?: string };
-    if (!out.sql) throw new Error('model returned an empty SQL statement');
-    return { sql: out.sql, explanation: out.explanation ?? '' };
+    const sql = out.sql ? cleanGeneratedSql(out.sql) : '';
+    if (!sql) throw new Error('model returned an empty SQL statement');
+    return { sql, explanation: out.explanation ?? '' };
   }
 }

@@ -20,6 +20,8 @@
  * flow in from the `Dialect` strategy — see docs/ARCHITECTURE.md §4.3.
  */
 
+import type { ColumnDef } from '../../domain/datasource/schema.ts';
+
 export interface SchemaCatalog {
   /** Schema/namespace names (e.g. public, mastra). Empty for schemaless sources. */
   readonly schemas: string[];
@@ -30,8 +32,12 @@ export interface SchemaCatalog {
   /** Columns keyed by BOTH "schema.table" AND bare "table", so a qualified or an
    *  unqualified reference both resolve. The qualified key is the de-collided
    *  source of truth; the bare key is a best-effort fallback (first schema wins
-   *  when a name repeats across schemas). */
-  readonly columnsByTable: Readonly<Record<string, string[]>>;
+   *  when a name repeats across schemas).
+   *
+   *  Holds whole `ColumnDef`s, not just names: completion reads the names off
+   *  them, while the NL→SQL schema context needs the type / nullability /
+   *  primary-key / enum facts that the same describe() already returned. */
+  readonly columnsByTable: Readonly<Record<string, readonly ColumnDef[]>>;
 }
 
 export interface Completion {
@@ -95,18 +101,23 @@ const isKeyword = (w: string): boolean => KEYWORD_SET.has(w.toUpperCase());
  *  relation has no known columns. */
 const columnKeyFor = (
   ref: string,
-  columnsByTable: Readonly<Record<string, string[]>>,
+  columnsByTable: SchemaCatalog['columnsByTable'],
 ): string | null => {
   if (columnsByTable[ref]) return ref;
   const bare = ref.includes('.') ? ref.slice(ref.lastIndexOf('.') + 1) : ref;
   return columnsByTable[bare] ? bare : null;
 };
 
+/** Candidate names for a relation key — completion ranks names, the catalog
+ *  stores definitions. */
+const columnNames = (cat: SchemaCatalog, key: string): string[] =>
+  (cat.columnsByTable[key] ?? []).map((c) => c.name);
+
 /** Relations named in FROM/JOIN: each one's column-key plus any alias. Drives
  *  both column scoping and `alias.`/`table.` column completion. */
 const fromRelations = (
   text: string,
-  columnsByTable: Readonly<Record<string, string[]>>,
+  columnsByTable: SchemaCatalog['columnsByTable'],
 ): { key: string; alias?: string }[] => {
   const rels: { key: string; alias?: string }[] = [];
   const re = new RegExp(FROM_RELATION.source, 'gi');
@@ -131,16 +142,16 @@ const qualifiedCandidates = (
   // `schema.table.` (the path itself is dotted) → that relation's columns.
   if (path.includes('.')) {
     const key = columnKeyFor(path, cat.columnsByTable);
-    return key ? (cat.columnsByTable[key] ?? []) : [];
+    return key ? columnNames(cat, key) : [];
   }
   // A bare qualifier is a schema, a table, or an alias — tried in that order.
   const schemaHit = cat.schemas.find((s) => s.toLowerCase() === path.toLowerCase());
   if (schemaHit) return cat.tablesBySchema[schemaHit] ?? [];
-  if (cat.columnsByTable[path]) return cat.columnsByTable[path]!;
+  if (cat.columnsByTable[path]) return columnNames(cat, path);
   const aliased = fromRelations(text, cat.columnsByTable).find(
     (r) => r.alias?.toLowerCase() === path.toLowerCase(),
   );
-  return aliased ? (cat.columnsByTable[aliased.key] ?? []) : [];
+  return aliased ? columnNames(cat, aliased.key) : [];
 };
 
 const finish = (word: string, groups: string[][]): Completion => {
@@ -199,7 +210,7 @@ export const complete = (
   } else if (last && (COLUMN_CTX.has(last) || last === ',' || last === '(')) {
     const rels = fromRelations(text, cat.columnsByTable);
     const scope = rels.length > 0 ? rels.map((r) => r.key) : cat.tables;
-    groups = [scope.flatMap((k) => cat.columnsByTable[k] ?? []), KEYWORDS];
+    groups = [scope.flatMap((k) => columnNames(cat, k)), KEYWORDS];
   } else if (tokens.length === 0) {
     // Start of a statement: lead with the verbs a query can open with.
     groups = [LEADING, KEYWORDS, cat.tables];

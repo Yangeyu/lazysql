@@ -9,12 +9,13 @@
 import type { StoreApi } from 'zustand/vanilla';
 import type { AppState } from '../store.ts';
 import {
+  asBulkIntrospectable,
   asDdlScriptable,
   asIntrospectable,
   type DataSource,
 } from '../../../domain/datasource/DataSource.ts';
 import { columnsOf, objectRefKey, sectionsFor } from '../../../domain/datasource/schema.ts';
-import type { ObjectRef } from '../../../domain/datasource/schema.ts';
+import type { ColumnDef, ObjectRef } from '../../../domain/datasource/schema.ts';
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
 import { fromError } from '../appError.ts';
 import { runQuery } from '../../../application/usecases/RunQuery.ts';
@@ -22,6 +23,7 @@ import { generateSql } from '../../../application/usecases/GenerateSql.ts';
 import { classifyStatement, dangerKind } from '../../../domain/query/classify.ts';
 import type { DangerKind } from '../../../domain/query/classify.ts';
 import type {
+  ColumnFact,
   SqlGenerator,
   SchemaContext,
 } from '../../../application/ports/SqlGenerator.ts';
@@ -34,34 +36,121 @@ import { dialectLabel } from '../../tree/tree.ts';
 export const HISTORY_LIMIT = 100;
 /** In-memory submitted prompts available to the active Ask AI input. */
 const NL_HISTORY_LIMIT = 50;
-/** Tables whose columns are eagerly described for completion. Schema + table
- *  names are unbounded (they need no per-table round-trip); only column lookups
- *  cost a describe each, so they are capped. Beyond this, table/schema completion
- *  still works; per-table column completion is the on-demand future step. */
+/** Tables whose columns are loaded for completion and NL→SQL. Schema + table
+ *  names are unbounded — one introspection covers them — while columns are
+ *  capped because both paths scale with it: the batched query's parameter count
+ *  and result size, and the per-object fallback's round-trips. Beyond the cap,
+ *  table/schema completion still works; those tables just carry no columns. */
 const CATALOG_DESCRIBE_LIMIT = 200;
 
-/** Map the completion catalog into NL→SQL schema tables: a namespaced table
- *  carries its schema (`mastra.mastra_messages`) so the model qualifies FROM the
- *  same way the schema lists it; sources without namespaces stay bare. */
-const schemaContextTables = (cat: SchemaCatalog): SchemaContext['tables'] => {
+/** The facts about a column that change the SQL a model writes — the rest of
+ *  `ColumnDef` (jsonKind, valueKind) steers editors, not generation. */
+const toFacts = (cols: readonly ColumnDef[]): ColumnFact[] =>
+  cols.map((c) => ({
+    name: c.name,
+    type: c.dataType,
+    nullable: c.nullable,
+    primaryKey: c.isPrimaryKey,
+    ...(c.enumValues && c.enumValues.length > 0 ? { enumValues: c.enumValues } : {}),
+  }));
+
+/**
+ * How many columns the NL→SQL schema context may carry. This is a CONTEXT
+ * BUDGET, not an assumption about how schemas are organised: a database that
+ * fits is sent whole however its tables are arranged, and only one too large to
+ * fit gets trimmed — by relevance, starting from the table the user is on.
+ *
+ * Roughly 12k tokens at ~8 tokens per rendered column, which leaves the question,
+ * the schema prose and the answer comfortable room in a modern context window.
+ */
+const SCHEMA_CONTEXT_COLUMN_BUDGET = 1500;
+
+/**
+ * Project the completion catalog into the NL→SQL schema context: a namespaced
+ * table carries its schema (`sales.orders`) so the model qualifies FROM the same
+ * way the schema lists it; sources without namespaces stay bare.
+ *
+ * Tables are ordered by relevance — the focused table, then its schema, then the
+ * rest by name — and taken until the column budget runs out. Ordering by name
+ * within each band keeps the prompt stable across calls, so a regression in
+ * generation quality is never an artefact of a reshuffled schema.
+ *
+ * What doesn't fit is REPORTED, not silently dropped: the model is told how many
+ * tables it hasn't seen and which schemas they live in, so it can say a request
+ * needs one instead of inventing its columns. (docs/adr/0016 §2)
+ */
+const schemaContextFor = (
+  cat: SchemaCatalog,
+  focus?: ObjectRef | null,
+): SchemaContext => {
   const namespaced = new Set<string>();
-  const out: { name: string; columns: string[] }[] = [];
+  const all: {
+    name: string;
+    namespace?: string;
+    columns: readonly ColumnFact[];
+  }[] = [];
   for (const [ns, names] of Object.entries(cat.tablesBySchema)) {
     for (const n of names) {
       namespaced.add(n);
       const key = `${ns}.${n}`;
-      out.push({
+      all.push({
         name: key,
-        columns: cat.columnsByTable[key] ?? cat.columnsByTable[n] ?? [],
+        namespace: ns,
+        columns: toFacts(cat.columnsByTable[key] ?? cat.columnsByTable[n] ?? []),
       });
     }
   }
   for (const n of cat.tables) {
     if (!namespaced.has(n)) {
-      out.push({ name: n, columns: cat.columnsByTable[n] ?? [] });
+      all.push({ name: n, columns: toFacts(cat.columnsByTable[n] ?? []) });
     }
   }
-  return out;
+
+  const focusKey = focus ? objectRefKey(focus) : null;
+  const focusNs = focus?.namespace;
+  const band = (t: (typeof all)[number]): number =>
+    t.name === focusKey ? 0 : focusNs !== undefined && t.namespace === focusNs ? 1 : 2;
+
+  // Take from every namespace in turn rather than in one flat alphabetical run.
+  // Under budget the order is cosmetic; over budget it decides what the model
+  // never sees, and a flat sort makes the ALPHABET that decision — measured on a
+  // real database, `drizzle` and `mastra` exhausted the budget before `public`
+  // was reached, so the business tables were the ones dropped. Round-robin means
+  // a small namespace is sent whole and only large ones get truncated, without
+  // anyone having to declare which namespace matters.
+  const seenPerNamespace = new Map<string, number>();
+  const ordered = all
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((t) => {
+      const ns = t.namespace ?? '';
+      const turn = seenPerNamespace.get(ns) ?? 0;
+      seenPerNamespace.set(ns, turn + 1);
+      return { ...t, turn };
+    })
+    .sort(
+      (a, b) => band(a) - band(b) || a.turn - b.turn || a.name.localeCompare(b.name),
+    );
+
+  const tables: { name: string; columns: readonly ColumnFact[] }[] = [];
+  const omittedSchemas = new Set<string>();
+  let spent = 0;
+  let omittedCount = 0;
+  for (const t of ordered) {
+    // The first table is always sent, even if it alone exceeds the budget — an
+    // empty schema context is worse than an oversized one.
+    if (tables.length === 0 || spent + t.columns.length <= SCHEMA_CONTEXT_COLUMN_BUDGET) {
+      tables.push({ name: t.name, columns: t.columns });
+      spent += t.columns.length;
+    } else {
+      omittedCount += 1;
+      if (t.namespace !== undefined) omittedSchemas.add(t.namespace);
+    }
+  }
+
+  return omittedCount === 0
+    ? { tables }
+    : { tables, omitted: { tableCount: omittedCount, schemas: [...omittedSchemas].sort() } };
 };
 
 /** Presentation wording for a structured danger kind — the dialog headline. */
@@ -198,12 +287,12 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   const completionsFor = (text: string, caret: number): string[] =>
     complete(text, get().catalog, caret).candidates;
 
-  /** Build the schema/table/column catalog once, for schema-aware completion.
-   *  Schema + table names come straight from the single introspection (every
-   *  object, no per-table round-trip); only columns need a describe each, so
-   *  those are bounded — table/schema completion stays complete even for a huge
-   *  DB while column completion covers the first `CATALOG_DESCRIBE_LIMIT`. */
-  const buildCatalog = async (): Promise<void> => {
+  /** Build the schema/table/column catalog once — it feeds both schema-aware
+   *  completion and the NL→SQL schema context. Schema + table names come from
+   *  the single introspection; columns come from one batched query when the
+   *  source can do that, else from a per-object describe each, bounded by
+   *  `CATALOG_DESCRIBE_LIMIT`. */
+  const buildCatalogOnce = async (): Promise<void> => {
     const active = source();
     if (!active) return;
     const introspectable = asIntrospectable(active);
@@ -229,14 +318,34 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         if (o.namespace) (tablesBySchema[o.namespace] ??= []).push(o.name);
       }
 
-      const columnsByTable: Record<string, string[]> = {};
+      const columnsByTable: Record<string, readonly ColumnDef[]> = {};
+      const record = (o: ObjectRef, cols: readonly ColumnDef[]): void => {
+        columnsByTable[qualify(o)] = cols; // de-collided key
+        columnsByTable[o.name] ??= cols; // bare fallback (first schema wins)
+      };
+      const wanted = relations.slice(0, CATALOG_DESCRIBE_LIMIT);
+
+      // One round trip when the source can batch; the per-object loop otherwise.
+      // Not a micro-optimisation: on a 168-table Postgres schema the loop took
+      // 10.4s, during which completion is empty and Ask AI would have generated
+      // against no schema at all.
+      const bulk = asBulkIntrospectable(active);
+      const batched = bulk ? await bulk.describeAll(wanted) : null;
+      const missing = batched
+        ? wanted.filter((o) => {
+            const cols = batched.get(qualify(o));
+            if (cols) record(o, cols);
+            return cols === undefined;
+          })
+        : wanted;
+
+      // Whatever the batch didn't cover (unsupported dialect, failed query, an
+      // object it silently skipped) still gets described one by one, so a slow
+      // catalog is the worst case and an incomplete one never is.
       await Promise.all(
-        relations.slice(0, CATALOG_DESCRIBE_LIMIT).map(async (o) => {
+        missing.map(async (o) => {
           try {
-            const schema = await introspectable.describe(o);
-            const cols = columnsOf(schema).map((c) => c.name);
-            columnsByTable[qualify(o)] = cols; // de-collided key
-            columnsByTable[o.name] ??= cols; // bare fallback (first schema wins)
+            record(o, columnsOf(await introspectable.describe(o)));
           } catch {
             /* skip a table we cannot describe */
           }
@@ -246,6 +355,17 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     } catch {
       /* completion simply stays empty if introspection fails */
     }
+  };
+
+  /** The build currently in flight, so a second caller joins it instead of
+   *  starting a rival one. Cleared on settle: a later call after a failed build
+   *  should retry, not inherit the failure. */
+  let catalogBuild: Promise<void> | null = null;
+  const buildCatalog = (): Promise<void> => {
+    catalogBuild ??= buildCatalogOnce().finally(() => {
+      catalogBuild = null;
+    });
+    return catalogBuild;
   };
 
   const actions: EditorActions = {
@@ -401,7 +521,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     },
 
     generateFromNl: async (prompt) => {
-      const { catalog, current, nlHistory } = get();
+      const { current, nlHistory } = get();
       const nl = prompt.trim();
       if (!generator || !nl) {
         set({ mode: 'normal' });
@@ -419,9 +539,20 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         notice: null,
         nlHistory: nextNlHistory,
       });
-      const schema: SchemaContext = {
-        tables: catalog ? schemaContextTables(catalog) : [],
-      };
+      // The catalog builds lazily on editor focus and is not awaited there, so
+      // asking right after opening the editor used to reach the model with an
+      // empty schema — silently, and on a large database as the NORMAL case.
+      // Joining the in-flight build costs a moment; generating blind costs the
+      // answer. Cancelling meanwhile is still honoured: the ownership check
+      // below discards this run's result either way.
+      if (!get().catalog) await buildCatalog();
+      // esc during that wait means no request should go out at all — checking
+      // only after the response would still spend the call.
+      if (generationAbort !== controller) return;
+      const schema: SchemaContext = (() => {
+        const cat = get().catalog;
+        return cat ? schemaContextFor(cat, current) : { tables: [] };
+      })();
       const focus = current ? objectRefKey(current) : undefined;
       const profile = activeProfile();
       const dialect = profile ? dialectLabel(profile.driver) : 'SQL';

@@ -5,14 +5,41 @@
  * docs/ARCHITECTURE.md §5.1)
  */
 
+/**
+ * What a generator needs to know about one column to write correct SQL. A
+ * projection of the source's own column definition, deliberately NOT the domain
+ * type: it carries only facts that change the generated statement, so the prompt
+ * doesn't drift when the schema model grows.
+ */
+export interface ColumnFact {
+  readonly name: string;
+  /** Source-declared type, verbatim (e.g. "uuid", "timestamp with time zone"). */
+  readonly type: string;
+  readonly nullable: boolean;
+  readonly primaryKey: boolean;
+  /** Allowed values for an enum-typed column, in declared order — the model
+   *  cannot guess these (they are often domain words, in any language). */
+  readonly enumValues?: readonly string[];
+}
+
 export interface SchemaContext {
   readonly tables: ReadonlyArray<{
-    /** Schema-qualified when a namespace is known (e.g. "mastra.mastra_messages"),
-     *  bare for schemaless sources — so a generator can emit a runnable, qualified
+    /** Schema-qualified when a namespace is known (e.g. "sales.orders"), bare
+     *  for schemaless sources — so a generator can emit a runnable, qualified
      *  reference instead of guessing the namespace. */
     readonly name: string;
-    readonly columns: string[];
+    readonly columns: readonly ColumnFact[];
   }>;
+  /**
+   * What did not fit the caller's context budget. Reported rather than silently
+   * dropped, so the model can say a request needs something it was never shown
+   * instead of inventing it. Absent when the whole schema was sent.
+   */
+  readonly omitted?: {
+    readonly tableCount: number;
+    /** Namespaces the omitted tables belong to, so the gap is locatable. */
+    readonly schemas: readonly string[];
+  };
 }
 
 export interface GenerateInput {

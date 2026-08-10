@@ -10,7 +10,7 @@
  * its own `quoteIdent`) lives in the datasource adapter and isn't reachable here.
  */
 
-import type { GenerateInput } from '../../application/ports/SqlGenerator.ts';
+import type { ColumnFact, GenerateInput } from '../../application/ports/SqlGenerator.ts';
 
 // Identifier delimiters per dialect label. Unknown/absent dialect ("SQL") falls
 // back to ANSI double quotes.
@@ -50,16 +50,36 @@ Rules:
 - Copy each identifier exactly as it appears in the schema, including its schema
   qualifier and any quote characters — a quoted name is case-sensitive and fails
   if its quotes or case are dropped. Quote any reserved word used as an identifier.
+- Each column is listed as \`name type\` followed by any of: PK (primary key),
+  NOT NULL, and [v1,v2] (the only values an enum column accepts — use them
+  verbatim, never a translation or a guess).
 - Prefer a read-only SELECT unless the request clearly asks to modify data.
+- On INSERT, supply every NOT NULL column that has no default; a column whose
+  value must match another table's row should be resolved with a subquery rather
+  than an invented literal.
 - Do not wrap the SQL in markdown fences.
-- Keep the explanation to one or two sentences.`;
+- Explain what you ASSUMED — a join key, an enum value, a date range you had to
+  pick — in one or two sentences. Do not restate what the SQL does.`;
+
+const renderColumn = (c: ColumnFact, quote: Quote): string => {
+  const bits = [quote(c.name), c.type];
+  if (c.primaryKey) bits.push('PK');
+  else if (!c.nullable) bits.push('NOT NULL');
+  if (c.enumValues?.length) {
+    bits.push(`[${c.enumValues.map((v) => `'${v}'`).join(',')}]`);
+  }
+  return bits.join(' ');
+};
 
 const renderSchema = (
   tables: GenerateInput['schema']['tables'],
   quote: Quote,
 ): string =>
   tables
-    .map((t) => `${quotePath(quote, t.name)}(${t.columns.map(quote).join(', ')})`)
+    .map(
+      (t) =>
+        `${quotePath(quote, t.name)}(${t.columns.map((c) => renderColumn(c, quote)).join(', ')})`,
+    )
     .join('\n') || '(no tables)';
 
 export const buildUserPrompt = (input: GenerateInput): string => {
@@ -67,5 +87,11 @@ export const buildUserPrompt = (input: GenerateInput): string => {
   const focus = input.focus
     ? `\n\nThe user is currently viewing table: ${quotePath(quote, input.focus)}. Favour it when the request is ambiguous about which table, unless the request names another.`
     : '';
-  return `Schema:\n${renderSchema(input.schema.tables, quote)}${focus}\n\nRequest: ${input.nl}`;
+  const cut = input.schema.omitted;
+  const omitted = cut
+    ? `\n\n${cut.tableCount} further table(s) exist but were not listed${
+        cut.schemas.length > 0 ? ` (schemas: ${cut.schemas.join(', ')})` : ''
+      }. If the request needs one of them, say so instead of guessing its columns.`
+    : '';
+  return `Schema:\n${renderSchema(input.schema.tables, quote)}${focus}${omitted}\n\nRequest: ${input.nl}`;
 };

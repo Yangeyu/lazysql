@@ -1,5 +1,11 @@
 import { test, expect } from 'bun:test';
 import { complete, type SchemaCatalog } from '../sqlCompleter.ts';
+import type { ColumnDef } from '../../../domain/datasource/schema.ts';
+
+// Completion ranks names; the catalog holds whole definitions (the NL→SQL
+// context reads their types). These cases only care about the names.
+const cols = (...names: string[]): ColumnDef[] =>
+  names.map((name) => ({ name, dataType: 'text', nullable: true, isPrimaryKey: false }));
 
 // A schemaless catalog (SQLite-like) — keeps the unqualified-completion cases
 // focused; the schema-aware cases below use their own multi-schema catalog.
@@ -8,8 +14,8 @@ const catalog: SchemaCatalog = {
   tables: ['users', 'orders'],
   tablesBySchema: {},
   columnsByTable: {
-    users: ['id', 'name', 'email'],
-    orders: ['id', 'user_id', 'amount'],
+    users: cols('id', 'name', 'email'),
+    orders: cols('id', 'user_id', 'amount'),
   },
 };
 
@@ -82,13 +88,13 @@ const pg: SchemaCatalog = {
     mastra: ['threads'],
   },
   columnsByTable: {
-    'public.users': ['id', 'name', 'email'],
-    'public.orders': ['id', 'amount'],
-    'mastra.threads': ['id', 'title'],
+    'public.users': cols('id', 'name', 'email'),
+    'public.orders': cols('id', 'amount'),
+    'mastra.threads': cols('id', 'title'),
     // bare fallbacks (first schema wins)
-    users: ['id', 'name', 'email'],
-    orders: ['id', 'amount'],
-    threads: ['id', 'title'],
+    users: cols('id', 'name', 'email'),
+    orders: cols('id', 'amount'),
+    threads: cols('id', 'title'),
   },
 };
 

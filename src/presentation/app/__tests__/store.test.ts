@@ -23,7 +23,7 @@ import type { ConnectionProfile } from '../../../domain/connection/ConnectionPro
 import type { ObjectKind } from '../../../domain/datasource/schema.ts';
 import type { BrowseSpec, Filter } from '../../../domain/query/Query.ts';
 import type { RowPatch } from '../../../domain/datasource/edit.ts';
-import type { SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
+import type { GenerateInput, SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
 import type { Exporter } from '../../../application/ports/Exporter.ts';
 import { SIDEBAR_STEP, SIDEBAR_MIN, SIDEBAR_MAX } from '../layout.ts';
 import { errorShowing } from '../appError.ts';
@@ -74,6 +74,248 @@ test('generateFromNl fills the editor and classifies, never executing', async ()
   expect(s.result).toBeNull(); // generation does NOT run the query (no result)
   expect(s.surface).toBe('browse'); // …and never flips the grid to a query surface
   expect(s.nlHistory).toEqual(['deactivate user 5']);
+});
+
+test('the NL schema context carries column facts and sends a small database whole', async () => {
+  // Two schemas, well under the column budget: everything is sent regardless of
+  // how the schemas are arranged. Trimming is a response to size, not a guess
+  // about which schema is "the business one" (docs/adr/0016 §2). Columns arrive
+  // with the facts a model cannot infer: type, key role, nullability, enums.
+  const columns = {
+    'public.projects': [
+      { name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true },
+      { name: 'status', dataType: 'project_status', nullable: false, isPrimaryKey: false, enumValues: ['in_progress', 'completed'] },
+    ],
+    'mastra.threads': [
+      { name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true },
+    ],
+  } as const;
+  const source = {
+    id: 's',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.Query, Capability.SchemaIntrospect]),
+    execute: async () => ({ shape: 'tabular', columns: [], rows: [], truncated: false }),
+    introspect: async () => ({
+      objects: [
+        { namespace: 'public', name: 'projects', kind: 'table' },
+        { namespace: 'mastra', name: 'threads', kind: 'table' },
+      ],
+    }),
+    describe: async (ref: { namespace?: string; name: string }) => ({
+      ref,
+      detail: [
+        {
+          kind: 'columns',
+          columns: columns[`${ref.namespace}.${ref.name}` as keyof typeof columns] ?? [],
+        },
+      ],
+    }),
+  } as unknown as DataSource;
+
+  let seen: GenerateInput | null = null;
+  const generator: SqlGenerator = {
+    generate: async (input) => {
+      seen = input;
+      return { sql: 'SELECT 1', explanation: 'x' };
+    },
+  };
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    generator,
+    initial: profile,
+  });
+  await store.getState().init();
+
+  store.getState().focusPane('editor'); // lazily builds the catalog
+  for (let i = 0; i < 50 && !store.getState().catalog; i++) await Promise.resolve();
+
+  store.setState({ current: { namespace: 'public', name: 'projects', kind: 'table' } });
+  await store.getState().generateFromNl('projects in progress');
+
+  const input = seen as unknown as GenerateInput;
+  const names = input.schema.tables.map((t) => t.name);
+  expect(names).toEqual(['public.projects', 'mastra.threads']); // focused table first
+  expect(input.schema.omitted).toBeUndefined(); // nothing dropped — it all fits
+
+  const projects = input.schema.tables.find((t) => t.name === 'public.projects');
+  expect(projects?.columns).toEqual([
+    { name: 'id', type: 'uuid', nullable: false, primaryKey: true },
+    {
+      name: 'status',
+      type: 'project_status',
+      nullable: false,
+      primaryKey: false,
+      enumValues: ['in_progress', 'completed'],
+    },
+  ]);
+});
+
+test('cancelling while the catalog is still building spends no provider call', async () => {
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const source = {
+    id: 's',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.Query, Capability.SchemaIntrospect]),
+    execute: async () => ({ shape: 'tabular', columns: [], rows: [], truncated: false }),
+    introspect: async () => ({ objects: [{ namespace: 'public', name: 'projects', kind: 'table' }] }),
+    describe: async (ref: { namespace?: string; name: string }) => {
+      await gate;
+      return { ref, detail: [{ kind: 'columns', columns: [] }] };
+    },
+  } as unknown as DataSource;
+
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    generator: { generate: async () => { calls += 1; return { sql: 'SELECT 1', explanation: '' }; } },
+    initial: profile,
+  });
+  await store.getState().init();
+
+  const asking = store.getState().generateFromNl('list the projects');
+  store.getState().cancelNl(); // esc while the schema is still loading
+  release();
+  await asking;
+
+  expect(calls).toBe(0); // the wait was abandoned before spending the request
+  expect(store.getState().mode).toBe('normal');
+});
+
+test('an in-flight catalog build is awaited rather than generating with no schema', async () => {
+  // The catalog builds lazily and is NOT awaited on focus, so a user who opens
+  // the editor and immediately asks used to reach the model with `(no tables)` —
+  // silently, since nothing reports it. On a real 168-table database that build
+  // took ~10s, making the empty-schema path the common case, not the edge one.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const source = {
+    id: 's',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.Query, Capability.SchemaIntrospect]),
+    execute: async () => ({ shape: 'tabular', columns: [], rows: [], truncated: false }),
+    introspect: async () => ({ objects: [{ namespace: 'public', name: 'projects', kind: 'table' }] }),
+    describe: async (ref: { namespace?: string; name: string }) => {
+      await gate; // hold the build open the way a slow catalog round-trip does
+      return {
+        ref,
+        detail: [{ kind: 'columns', columns: [{ name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true }] }],
+      };
+    },
+  } as unknown as DataSource;
+
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    generator: { generate: async (input) => { seen = input; return { sql: 'SELECT 1', explanation: '' }; } },
+    initial: profile,
+  });
+  await store.getState().init();
+
+  store.getState().focusPane('editor'); // starts the build; does not await it
+  const asking = store.getState().generateFromNl('list the projects');
+  release(); // the catalog finishes while the request is already in flight
+  await asking;
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables.map((t) => t.name)).toEqual(['public.projects']);
+});
+
+test('with no focused table nothing is withheld — there is no relevance to infer', async () => {
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['public', 'mastra'],
+      tables: ['projects', 'threads'],
+      tablesBySchema: { public: ['projects'], mastra: ['threads'] },
+      columnsByTable: {
+        'public.projects': [{ name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true }],
+        'mastra.threads': [{ name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true }],
+      },
+    },
+    current: null,
+  });
+
+  await store.getState().generateFromNl('anything');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
+    'mastra.threads',
+    'public.projects',
+  ]);
+  expect(input.schema.omitted).toBeUndefined();
+});
+
+test('over the column budget, the focused table survives and the rest is reported', async () => {
+  // A database too large to send whole. What matters is that the trim is driven
+  // by size and relevance — the focused table and its schema first — rather than
+  // by assuming one schema holds everything worth knowing.
+  const wide = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      name: `c${i}`,
+      dataType: 'text',
+      nullable: true,
+      isPrimaryKey: false,
+    }));
+  const tablesBySchema: Record<string, string[]> = { app: ['orders'], vendor: [] };
+  const columnsByTable: Record<string, unknown> = { 'app.orders': wide(40) };
+  for (let i = 0; i < 60; i++) {
+    tablesBySchema.vendor!.push(`bulk_${i}`);
+    columnsByTable[`vendor.bulk_${i}`] = wide(40); // 2400 columns total, budget is 1500
+  }
+
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['app', 'vendor'],
+      tables: ['orders', ...tablesBySchema.vendor!],
+      tablesBySchema,
+      columnsByTable: columnsByTable as never,
+    },
+    current: { namespace: 'app', name: 'orders', kind: 'table' },
+  });
+
+  await store.getState().generateFromNl('recent orders');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables[0]?.name).toBe('app.orders'); // focused table is never the one cut
+  const sent = input.schema.tables.reduce((n, t) => n + t.columns.length, 0);
+  expect(sent).toBeLessThanOrEqual(1500);
+  expect(input.schema.omitted?.tableCount).toBe(61 - input.schema.tables.length);
+  expect(input.schema.omitted?.schemas).toEqual(['vendor']); // the gap is locatable
 });
 
 test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {
@@ -203,6 +445,9 @@ test('cancelling NL generation aborts the request and ignores a late result', as
   };
   const store = createAppStore({ connectionService: serviceFor(profile), generator });
   store.getState().setQuery('SELECT keep_this_draft');
+  // Catalog already built, so this case is about the in-flight provider request
+  // rather than the wait that precedes it (covered by the next test).
+  store.setState({ catalog: { schemas: [], tables: [], tablesBySchema: {}, columnsByTable: {} } });
 
   const pending = store.getState().generateFromNl('replace the draft');
   expect(store.getState().mode).toBe('generating');

@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.27](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.27) - 2026-08-10
+
+### Features
+
+- **tui:** Jump the grid column cursor to the ends with 0/$ ([3d67722](https://github.com/Yangeyu/lazysql/commit/3d677226dd3fdf7e11b6cd46c24bffd1f06fc7de))
+
+### Bug Fixes
+
+- **browse:** Keep value-typed bool edits working when describe has no marker ([5a16ef2](https://github.com/Yangeyu/lazysql/commit/5a16ef289f4368d366eb02fbc2bc2adf8f55b8cf))
+
 ## [0.1.26](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.26) - 2026-07-29
 
 ### Bug Fixes

@@ -13,6 +13,9 @@ mkdirSync('data', { recursive: true });
 const db = new Database(DB_PATH, { create: true });
 
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('DROP TABLE IF EXISTS transfers;');
+db.exec('DROP TABLE IF EXISTS shipments;');
+db.exec('DROP TABLE IF EXISTS couriers;');
 db.exec('DROP TABLE IF EXISTS orders;');
 db.exec('DROP TABLE IF EXISTS users;');
 
@@ -36,11 +39,61 @@ db.exec(`
   );
 `);
 
+/**
+ * A delivery sub-domain, three tables deep and with foreign-key columns not
+ * named after what they reference: `parcel_of`, `handled_by`, `origin`,
+ * `destination`. `transfers` declares two keys into the same table.
+ *
+ * It was built to separate "the model was TOLD the relation" from "the model
+ * guessed it from the column name", which `orders.user_id → users(id)` cannot.
+ * MEASURED, it does not separate them: with no keys in the prompt at all, the
+ * model still joined `handled_by` to `couriers` and `origin` to `users`. A name
+ * that does not contain its target can still imply it — `handled_by` beside a
+ * table called `couriers` is not a guess so much as a reading. Telling the two
+ * apart needs a name that MISLEADS, or a question that forces the two keys into
+ * `users` to be told apart (ask for money received, not sent).
+ *
+ * So these tables earn their place as ordinary coverage — multi-table joins and
+ * a write that resolves a key by lookup — and not as a probe for how relations
+ * reach the prompt. Left here because the negative result is worth keeping.
+ */
+db.exec(`
+  CREATE TABLE couriers (
+    id    INTEGER PRIMARY KEY,
+    label TEXT NOT NULL
+  );
+`);
+
+db.exec(`
+  CREATE TABLE shipments (
+    id            INTEGER PRIMARY KEY,
+    parcel_of     INTEGER NOT NULL REFERENCES orders(id),
+    handled_by    INTEGER NOT NULL REFERENCES couriers(id),
+    dispatched_at TEXT NOT NULL
+  );
+`);
+
+db.exec(`
+  CREATE TABLE transfers (
+    id          INTEGER PRIMARY KEY,
+    origin      INTEGER NOT NULL REFERENCES users(id),
+    destination INTEGER NOT NULL REFERENCES users(id),
+    amount      REAL NOT NULL
+  );
+`);
+
 const insertUser = db.prepare(
   'INSERT INTO users (name, email, active, created_at) VALUES (?, ?, ?, ?)',
 );
 const insertOrder = db.prepare(
   'INSERT INTO orders (user_id, amount, status, placed_at) VALUES (?, ?, ?, ?)',
+);
+const insertCourier = db.prepare('INSERT INTO couriers (label) VALUES (?)');
+const insertShipment = db.prepare(
+  'INSERT INTO shipments (parcel_of, handled_by, dispatched_at) VALUES (?, ?, ?)',
+);
+const insertTransfer = db.prepare(
+  'INSERT INTO transfers (origin, destination, amount) VALUES (?, ?, ?)',
 );
 
 const FIRST = ['Alice', 'Bob', 'Carol', 'Dan', 'Eve', 'Frank', 'Grace', 'Heidi'];
@@ -77,6 +130,27 @@ const STATUS_RUNS: ReadonlyArray<readonly [string, number]> = [
 ];
 const STATUS_POOL = STATUS_RUNS.flatMap(([s, n]) => Array<string>(n).fill(s));
 
+/**
+ * The delivery sub-domain is skewed for the same reason orders are: every
+ * question over it must have exactly one right answer.
+ *
+ *   - parcels per courier strictly descend (80, 60, 40, 20) → unique busiest
+ *   - only orders 1–200 ship at all → a join over shipments is not the identity
+ *   - transfers OUT strictly descend by both count and total (5×100, 4×110,
+ *     3×120, 2×130, 1×140) → "most transferred out" is unique under either
+ *     reading, so the question cannot be measuring its own ambiguity
+ */
+const COURIERS = ['Aurora Freight', 'Borealis Post', 'Cinder Lines', 'Delta Haul'];
+const COURIER_LOAD = [80, 60, 40, 20];
+/** [origin user, how many transfers, amount each] */
+const TRANSFER_OUT: ReadonlyArray<readonly [number, number, number]> = [
+  [3, 5, 100],
+  [7, 4, 110],
+  [11, 3, 120],
+  [2, 2, 130],
+  [5, 1, 140],
+];
+
 const tx = db.transaction(() => {
   for (let i = 1; i <= 120; i++) {
     const name = `${FIRST[i % FIRST.length]} ${String.fromCharCode(65 + (i % 26))}.`;
@@ -92,11 +166,27 @@ const tx = db.transaction(() => {
       day(i + 1),
     );
   }
+  for (const label of COURIERS) insertCourier.run(label);
+  let parcel = 0;
+  COURIER_LOAD.forEach((load, i) => {
+    for (let k = 0; k < load; k++) {
+      parcel += 1;
+      insertShipment.run(parcel, i + 1, day(parcel));
+    }
+  });
+  for (const [origin, count, each] of TRANSFER_OUT) {
+    // Any recipient but the sender; the questions never ask about the far side,
+    // so its only job is to keep the second key into `users` honest.
+    for (let k = 0; k < count; k++) insertTransfer.run(origin, (origin % 120) + 1, each);
+  }
 });
 tx();
 
-const users = db.query('SELECT COUNT(*) AS n FROM users').get() as { n: number };
-const orders = db.query('SELECT COUNT(*) AS n FROM orders').get() as { n: number };
+const count = (table: string): number =>
+  (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+const summary = ['users', 'orders', 'couriers', 'shipments', 'transfers']
+  .map((t) => `${count(t)} ${t}`)
+  .join(', ');
 db.close();
 
-console.log(`✓ seeded ${DB_PATH}: ${users.n} users, ${orders.n} orders`);
+console.log(`✓ seeded ${DB_PATH}: ${summary}`);

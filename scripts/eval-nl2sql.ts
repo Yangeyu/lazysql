@@ -46,11 +46,22 @@ interface Case {
 
 /**
  * Cases over the `bun run seed` schema — users(id, name, email, active,
- * created_at) and orders(id, user_id, amount, status, placed_at).
+ * created_at), orders(id, user_id, amount, status, placed_at), and the delivery
+ * sub-domain couriers(id, label), shipments(id, parcel_of, handled_by,
+ * dispatched_at), transfers(id, origin, destination, amount).
  *
  * Designed against a dimension matrix rather than by improvisation: filtering,
  * grouping, inner and outer joins, HAVING, subqueries, ordering and the write
  * path each get a case, and each case adds ONE demand to the ones before it.
+ *
+ * The `-by-name` cases add multi-table joins and a write that resolves a key by
+ * lookup. They were written to measure whether the model KNOWS a relation or
+ * infers it from a column called `user_id`, and they do NOT: measured with no
+ * foreign keys in the prompt, all four still passed. `handled_by` next to a
+ * table named `couriers` implies its target well enough without being told.
+ * They stay as coverage; anything claiming to score how relations reach the
+ * prompt has to mislead the reader of the name, or force `origin` and
+ * `destination` to be told apart.
  *
  * Every question must have exactly ONE correct answer, which the fixture is
  * shaped to guarantee (see scripts/seed.ts) — where a ranking could tie, the
@@ -145,12 +156,48 @@ const CASES: readonly Case[] = [
                GROUP BY u.id, u.name ORDER BY total DESC LIMIT 1`,
   },
   {
+    id: 'join-by-name',
+    probes: 'a join whose key column names nothing about its target',
+    level: 'medium',
+    nl: '每个承运商配送了多少个包裹？给出承运商名称和数量，按数量从多到少',
+    expected: `SELECT c.label, COUNT(*) AS parcels
+                 FROM shipments s JOIN couriers c ON c.id = s.handled_by
+                GROUP BY c.id, c.label ORDER BY parcels DESC`,
+  },
+  {
+    id: 'two-keys-one-table',
+    probes: 'two declared keys into the SAME table — which column is which',
+    level: 'hard',
+    nl: '转出金额最多的用户是谁？给出用户名和转出总额',
+    expected: `SELECT u.name, SUM(t.amount) AS total
+                 FROM transfers t JOIN users u ON u.id = t.origin
+                GROUP BY u.id, u.name ORDER BY total DESC LIMIT 1`,
+  },
+  {
+    id: 'two-hop-by-name',
+    probes: 'chaining two joins, one of them keyed by an uninformative name',
+    level: 'hard',
+    nl: '哪个用户的订单发出的包裹最多？给出用户名和包裹数',
+    expected: `SELECT u.name, COUNT(*) AS parcels
+                 FROM shipments s JOIN orders o ON o.id = s.parcel_of
+                 JOIN users u ON u.id = o.user_id
+                GROUP BY u.id, u.name ORDER BY parcels DESC LIMIT 1`,
+  },
+  {
     id: 'insert-order',
     probes: 'write path — resolving a foreign key by lookup, not by invention',
     level: 'hard',
     nl: '给邮箱是 user1@example.com 的用户新增一笔金额 100 的待处理订单',
     expected: '',
     writeShape: ['insert into orders', 'select id from users', 'user1@example.com'],
+  },
+  {
+    id: 'insert-by-name',
+    probes: 'write path — a foreign key the column name does not announce',
+    level: 'hard',
+    nl: '为订单 250 登记一个由 Aurora Freight 配送的包裹，发出日期 2026-03-01',
+    expected: '',
+    writeShape: ['insert into shipments', 'couriers', 'aurora freight'],
   },
 ];
 

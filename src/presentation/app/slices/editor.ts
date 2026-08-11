@@ -41,7 +41,8 @@ const NL_HISTORY_LIMIT = 50;
  *  names are unbounded — one introspection covers them — while columns are
  *  capped because both paths scale with it: the batched query's parameter count
  *  and result size, and the per-object fallback's round-trips. Beyond the cap,
- *  table/schema completion still works; those tables just carry no columns. */
+ *  table/schema completion still works; those tables just carry no columns, and
+ *  the NL→SQL context reports them as unsent rather than sending a bare name. */
 const CATALOG_DESCRIBE_LIMIT = 200;
 
 /** The facts about a column that change the SQL a model writes — the rest of
@@ -167,10 +168,10 @@ const mentionedIn = (
  * dropped and the budget rule stands alone. A source with no namespaces (SQLite)
  * has one band-2 covering everything, so it keeps its whole schema either way.
  *
- * What doesn't fit — or falls outside that relevance — is REPORTED, not silently
- * dropped: the model is told how many tables it hasn't seen and which schemas
- * they live in, so it can say a request needs one instead of inventing its
- * columns. (docs/adr/0016 §2)
+ * What doesn't fit — or falls outside that relevance, or whose columns the
+ * catalog never loaded — is REPORTED, not silently dropped: the model is told
+ * how many tables it hasn't seen and which schemas they live in, so it can say a
+ * request needs one instead of inventing its columns. (docs/adr/0016 §2)
  */
 const schemaContextFor = (
   cat: SchemaCatalog,
@@ -245,12 +246,21 @@ const schemaContextFor = (
   let spent = 0;
   let omittedCount = 0;
   for (const t of ordered) {
+    // A table the catalog never described — past CATALOG_DESCRIBE_LIMIT, or a
+    // describe that failed — is REPORTED, never sent as an empty shell. Rendered
+    // as `orders()` it reads to the model as "a table with no columns": listed,
+    // so the prompt's rule against asking for unlisted tables applies, and its
+    // columns are then invented. That is the silent substitution this whole path
+    // exists to prevent, and it costs no budget, so it would always "fit".
+    // Reported instead, the follow-up resolves it — `resolveTables` describes a
+    // table whose columns the catalog lacks.
+    const known = t.columns.length > 0;
     // The first table is always sent, even if it alone exceeds the budget — an
     // empty schema context is worse than an oversized one.
     const fits =
       tables.length === 0 ||
       spent + t.columns.length <= SCHEMA_CONTEXT_COLUMN_BUDGET;
-    if (t.band <= lastBand && fits) {
+    if (known && t.band <= lastBand && fits) {
       tables.push({ name: t.name, columns: t.columns });
       spent += t.columns.length;
     } else {

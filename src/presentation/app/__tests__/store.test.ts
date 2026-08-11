@@ -446,6 +446,53 @@ test('a table the question names is sent even when nothing relates it to the foc
   });
 });
 
+test('a table the catalog never described is reported, not sent as an empty shell', async () => {
+  // Past CATALOG_DESCRIBE_LIMIT a table is in the catalog by name only. Sent, it
+  // renders as `app.archived()` — indistinguishable from a table that HAS no
+  // columns, so the model neither distrusts it nor asks for it (the prompt only
+  // sanctions asking for tables that are not listed), and invents its columns
+  // instead. It also costs no budget, so it would always fit. Reporting it keeps
+  // the follow-up path open, which is the whole point of naming the gap.
+  const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['app'],
+      tables: ['orders', 'archived'],
+      tablesBySchema: { app: ['orders', 'archived'] },
+      columnsByTable: { 'app.orders': [col] }, // 'app.archived' was never described
+      relations: [],
+    },
+    current: { namespace: 'app', name: 'orders', kind: 'table' },
+  });
+
+  await store.getState().generateFromNl('recent orders');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.tables.map((t) => t.name)).toEqual(['app.orders']);
+  expect(input.schema.omitted).toEqual({
+    tableCount: 1,
+    schemas: ['app'],
+    names: ['app.archived'],
+  });
+  // Reporting it is what re-opens the follow-up: with nothing withheld the
+  // generator is offered no way to ask, and a bare name it cannot resolve is
+  // worse than no name at all.
+  expect(input.canRequestTables).toBe(true);
+});
+
 test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {
   const generator: SqlGenerator = {
     generate: async () => ({ sql: 'SELECT 1', explanation: 'one' }),

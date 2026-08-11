@@ -66,7 +66,9 @@ beforeAll(async () => {
   // Seed via the adapter's own Queryable path (also exercises execute()).
   const queryable = asQueryable(source)!;
   const exec = (text: string) => queryable.execute(sql(text));
-  await exec('DROP TABLE IF EXISTS widget_note'); // child first: it references widget
+  await exec('DROP TABLE IF EXISTS widget_link'); // children first: they reference widget
+  await exec('DROP TABLE IF EXISTS widget_pair');
+  await exec('DROP TABLE IF EXISTS widget_note');
   await exec('DROP TABLE IF EXISTS widget CASCADE'); // also drops its view/index/trigger
   await exec('DROP SEQUENCE IF EXISTS counter');
   await exec('DROP FUNCTION IF EXISTS inc(integer)');
@@ -77,9 +79,17 @@ beforeAll(async () => {
   await exec(
     "INSERT INTO widget (label, qty) SELECT 'w' || g, g FROM generate_series(1, 25) g",
   );
-  // Declares the foreign key the relation contract reads; stays empty.
+  // Declares the foreign keys the relation contract reads; all stay empty.
   await exec(
     'CREATE TABLE widget_note (id int PRIMARY KEY, widget_id int REFERENCES widget(id))',
+  );
+  await exec('CREATE TABLE widget_pair (a int, b int, PRIMARY KEY (a, b))');
+  await exec(
+    `CREATE TABLE widget_link (
+       id int PRIMARY KEY, first_id int, second_id int, pa int, pb int,
+       FOREIGN KEY (first_id) REFERENCES widget(id),
+       FOREIGN KEY (second_id) REFERENCES widget(id),
+       FOREIGN KEY (pa, pb) REFERENCES widget_pair(a, b))`,
   );
   // The non-table kinds the catalog introspection + definition path must surface.
   await exec('CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10');

@@ -104,7 +104,8 @@ export class SqliteDialect implements Dialect {
     // "to" NULL — it means the parent's primary key, so resolve it from
     // table_info (pk is 1-based in key order, matching the pragma's seq).
     return sql(
-      `SELECT m.name AS from_table, f."table" AS to_table, f."from" AS from_column,
+      `SELECT m.name AS from_table, f.id AS key_id, f."table" AS to_table,
+              f."from" AS from_column,
               COALESCE(f."to", (SELECT p.name FROM pragma_table_info(f."table") p
                                  WHERE p.pk = f.seq + 1)) AS to_column
          FROM sqlite_master m
@@ -116,6 +117,7 @@ export class SqliteDialect implements Dialect {
 
   parseRelations(raw: RawResult): Relation[] {
     const iFrom = col(raw, 'from_table');
+    const iKeyId = col(raw, 'key_id');
     const iTo = col(raw, 'to_table');
     const iFromCol = col(raw, 'from_column');
     const iToCol = col(raw, 'to_column');
@@ -126,12 +128,15 @@ export class SqliteDialect implements Dialect {
       refColumns: string[];
     };
     // One row per key column, ordered by (table, constraint id, seq) — the same
-    // regrouping MySQL needs, for the same reason.
+    // regrouping MySQL needs, for the same reason. The pragma's `id` is what
+    // separates them: two keys from one table to the SAME parent share every
+    // other field, and grouping without it fuses them into a composite key that
+    // was never declared.
     const drafts = new Map<string, Draft>();
     for (const r of raw.rows) {
       const from = String(r[iFrom]);
       const to = String(r[iTo]);
-      const key = `${from}.${to}`;
+      const key = `${from}.${String(r[iKeyId])}`;
       const found = drafts.get(key);
       if (found) {
         found.columns.push(String(r[iFromCol]));

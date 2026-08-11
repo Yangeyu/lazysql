@@ -51,12 +51,21 @@ beforeAll(async () => {
   db.exec(
     `CREATE TABLE widget (id INTEGER PRIMARY KEY NOT NULL, label TEXT, qty INTEGER, flag BOOLEAN);`,
   );
-  // A view, a user index and a trigger — the non-table kinds the schema tier and
-  // the definition path must surface (part of the adapter contract).
-  // Declares the foreign key the relation contract reads; stays empty.
+  // Declares the foreign keys the relation contract reads; all stay empty.
   db.exec(
     `CREATE TABLE widget_note (id INTEGER PRIMARY KEY NOT NULL, widget_id INTEGER REFERENCES widget(id));`,
   );
+  db.exec(`CREATE TABLE widget_pair (a INTEGER, b INTEGER, PRIMARY KEY (a, b));`);
+  db.exec(
+    `CREATE TABLE widget_link (
+       id INTEGER PRIMARY KEY NOT NULL,
+       first_id INTEGER, second_id INTEGER, pa INTEGER, pb INTEGER,
+       FOREIGN KEY (first_id) REFERENCES widget(id),
+       FOREIGN KEY (second_id) REFERENCES widget(id),
+       FOREIGN KEY (pa, pb) REFERENCES widget_pair(a, b));`,
+  );
+  // A view, a user index and a trigger — the non-table kinds the schema tier and
+  // the definition path must surface (part of the adapter contract).
   db.exec(`CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10;`);
   db.exec(`CREATE INDEX widget_label ON widget(label);`);
   db.exec(

@@ -61,16 +61,26 @@ beforeAll(async () => {
   const exec = (text: string) => asQueryable(source)!.execute(sql(text));
   await exec('DROP VIEW IF EXISTS pricey');
   await exec('DROP PROCEDURE IF EXISTS inc');
-  await exec('DROP TABLE IF EXISTS widget_note'); // child first: it references widget
+  await exec('DROP TABLE IF EXISTS widget_link'); // children first: they reference widget
+  await exec('DROP TABLE IF EXISTS widget_pair');
+  await exec('DROP TABLE IF EXISTS widget_note');
   await exec('DROP TABLE IF EXISTS widget'); // also drops its trigger
   await exec(
     'CREATE TABLE widget (id INT AUTO_INCREMENT PRIMARY KEY, label VARCHAR(255), qty INT, flag BOOLEAN)',
   );
   const rows = Array.from({ length: 25 }, (_, i) => `('w${i + 1}', ${i + 1})`).join(',');
   await exec(`INSERT INTO widget (label, qty) VALUES ${rows}`);
-  // Declares the foreign key the relation contract reads; stays empty.
+  // Declares the foreign keys the relation contract reads; all stay empty.
   await exec(
     'CREATE TABLE widget_note (id INT PRIMARY KEY, widget_id INT, FOREIGN KEY (widget_id) REFERENCES widget(id))',
+  );
+  await exec('CREATE TABLE widget_pair (a INT, b INT, PRIMARY KEY (a, b))');
+  await exec(
+    `CREATE TABLE widget_link (
+       id INT PRIMARY KEY, first_id INT, second_id INT, pa INT, pb INT,
+       FOREIGN KEY (first_id) REFERENCES widget(id),
+       FOREIGN KEY (second_id) REFERENCES widget(id),
+       FOREIGN KEY (pa, pb) REFERENCES widget_pair(a, b))`,
   );
   // The non-table kinds MySQL introspects (no indexes — names are per-table).
   await exec('CREATE VIEW pricey AS SELECT id, label FROM widget WHERE qty > 10');

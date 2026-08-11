@@ -15,6 +15,12 @@
  *   - table `widget_note` (id int PRIMARY KEY, widget_id int REFERENCES
  *     widget(id)), left EMPTY — it exists to declare a foreign key, and rows in
  *     it would block the tail tests' delete
+ *   - table `widget_pair` (a int, b int, PRIMARY KEY (a, b)) and table
+ *     `widget_link` (id int PRIMARY KEY, first_id int, second_id int, pa int,
+ *     pb int) declaring THREE keys: first_id → widget(id), second_id →
+ *     widget(id), and (pa, pb) → widget_pair(a, b). Both left EMPTY. The shape
+ *     is what makes the relation contract sharp: two keys between the same pair
+ *     of tables, plus one composite key whose columns must stay paired.
  * Read-only assertions run first; the tail tests mutate widget (an update on
  * id 1, 2 and 3, one insert+delete) — engine extras should not depend on
  * labels or flags.
@@ -90,34 +96,40 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     }
   });
 
-  t('relations, where supported, report the declared foreign key whole', async () => {
+  t('relations, where supported, report every declared foreign key whole', async () => {
     // Optional (ISP): a source may declare no relations, or be reached through
-    // a role that cannot read the catalog. Where present the edge must be
+    // a role that cannot read the catalog. Where present each edge must be
     // COMPLETE — both endpoints and both column lists — because a half-known
     // relation sends the structure view and the NL→SQL context down a join that
     // does not exist.
     const rel = asRelationIntrospectable(src());
     if (!rel) return;
-    const ns = e.widget.namespace;
-    expect(
-      (await rel.relations())
-        .filter((r) => r.from.name === 'widget_note')
-        .map((r) => ({
-          from: r.from.name,
-          columns: [...r.columns],
-          to: r.to.name,
-          refColumns: [...r.refColumns],
-          namespaced: r.from.namespace === ns && r.to.namespace === ns,
-        })),
-    ).toEqual([
-      {
-        from: 'widget_note',
-        columns: ['widget_id'],
-        to: 'widget',
-        refColumns: ['id'],
-        namespaced: true,
-      },
+    const all = await rel.relations();
+    // Engines order constraints by their own naming, so the SET is the contract,
+    // not the sequence. Rendering each edge as one string keeps a mispaired
+    // composite key visible instead of hiding it in a nested diff.
+    const keysOf = (table: string): string[] =>
+      all
+        .filter((r) => r.from.name === table)
+        .map((r) => `${r.columns.join(',')}→${r.to.name}(${r.refColumns.join(',')})`)
+        .sort();
+
+    expect(keysOf('widget_note')).toEqual(['widget_id→widget(id)']);
+    // Two keys between the SAME pair of tables must stay two: merged, they read
+    // as one composite key that was never declared, and the synthesized CREATE
+    // TABLE then carries a constraint no engine would accept. A composite key
+    // must keep `columns[i]` paired with `refColumns[i]`, in key order.
+    expect(keysOf('widget_link')).toEqual([
+      'first_id→widget(id)',
+      'pa,pb→widget_pair(a,b)',
+      'second_id→widget(id)',
     ]);
+    // Both endpoints carry the namespace the engine lists them under — an
+    // unqualified endpoint cannot be keyed against the catalog.
+    const ns = e.widget.namespace;
+    for (const r of all.filter((r) => r.from.name === 'widget_link')) {
+      expect([r.from.namespace, r.to.namespace]).toEqual([ns, ns]);
+    }
   });
 
   t('listObjects finds the widget table under its namespace', async () => {

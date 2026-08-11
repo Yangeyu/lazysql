@@ -446,6 +446,68 @@ test('a table the question names is sent even when nothing relates it to the foc
   });
 });
 
+test('declared keys are sent with the schema, but only where both ends were sent', async () => {
+  // The edges do double duty: they pick the tables AND tell the model how those
+  // tables join. An edge whose other end was cut would name a join the model
+  // cannot write, so it is dropped with the table it points at.
+  const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
+  let seen: GenerateInput | null = null;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    catalog: {
+      schemas: ['app', 'vendor'],
+      tables: ['orders', 'shipments', 'ledger', 'invoices'],
+      tablesBySchema: { app: ['orders', 'shipments'], vendor: ['ledger', 'invoices'] },
+      columnsByTable: {
+        'app.orders': [col],
+        'app.shipments': [col],
+        'vendor.ledger': [col],
+        'vendor.invoices': [col],
+      },
+      relations: [
+        {
+          from: { namespace: 'app', name: 'shipments', kind: 'table' },
+          columns: ['parcel_of'],
+          to: { namespace: 'app', name: 'orders', kind: 'table' },
+          refColumns: ['id'],
+        },
+        // Another product's schema: joined to each other, reachable from
+        // nothing the user is looking at, so both ends fall to the relevance
+        // cut — and the edge between them must go with them.
+        {
+          from: { namespace: 'vendor', name: 'ledger', kind: 'table' },
+          columns: ['invoice_ref'],
+          to: { namespace: 'vendor', name: 'invoices', kind: 'table' },
+          refColumns: ['id'],
+        },
+      ],
+    },
+    current: { namespace: 'app', name: 'orders', kind: 'table' },
+  });
+
+  await store.getState().generateFromNl('包裹情况');
+
+  const input = seen as unknown as GenerateInput;
+  expect(input.schema.relations).toEqual([
+    { from: 'app.shipments', columns: ['parcel_of'], to: 'app.orders', refColumns: ['id'] },
+  ]);
+  expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
+    'app.orders',
+    'app.shipments',
+  ]);
+});
+
 test('a table the catalog never described is reported, not sent as an empty shell', async () => {
   // Past CATALOG_DESCRIBE_LIMIT a table is in the catalog by name only. Sent, it
   // renders as `app.archived()` — indistinguishable from a table that HAS no

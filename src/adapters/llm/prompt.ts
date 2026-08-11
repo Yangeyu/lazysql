@@ -10,7 +10,11 @@
  * its own `quoteIdent`) lives in the datasource adapter and isn't reachable here.
  */
 
-import type { ColumnFact, GenerateInput } from '../../application/ports/SqlGenerator.ts';
+import type {
+  ColumnFact,
+  GenerateInput,
+  SchemaRelation,
+} from '../../application/ports/SqlGenerator.ts';
 
 // Identifier delimiters per dialect label. Unknown/absent dialect ("SQL") falls
 // back to ANSI double quotes.
@@ -57,6 +61,9 @@ Rules:${
       : ''
   }
 - Use only tables and columns present in the provided schema.
+- When a foreign key is listed for the tables you need, join on it rather than on
+  a column that merely looks related. The list is what the schema DECLARES, not
+  the only join permitted — where none is listed, join on the columns that match.
 - Copy each identifier exactly as it appears in the schema, including its schema
   qualifier and any quote characters — a quoted name is case-sensitive and fails
   if its quotes or case are dropped. Quote any reserved word used as an identifier.
@@ -130,6 +137,20 @@ const renderSchema = (
     )
     .join('\n') || '(no tables)';
 
+/** Foreign keys as `child(col, …) -> parent(col, …)`, one per line. Identifiers
+ *  are quoted the same way the schema lists them, so a key can be copied
+ *  straight into an ON clause. */
+const renderRelations = (
+  relations: readonly SchemaRelation[],
+  quote: Quote,
+): string => {
+  const side = (table: string, columns: readonly string[]): string =>
+    `${quotePath(quote, table)}(${columns.map(quote).join(', ')})`;
+  return relations
+    .map((r) => `${side(r.from, r.columns)} -> ${side(r.to, r.refColumns)}`)
+    .join('\n');
+};
+
 export const buildUserPrompt = (input: GenerateInput): string => {
   const quote = quoterFor(input.dialect);
   const focus = input.focus
@@ -149,5 +170,10 @@ export const buildUserPrompt = (input: GenerateInput): string => {
         cut.schemas.length > 0 ? ` (schemas: ${cut.schemas.join(', ')})` : ''
       }. If the request needs one of them, say so instead of guessing its columns.${names}`
     : '';
-  return `Schema:\n${renderSchema(input.schema.tables, quote)}${focus}${omitted}\n\nRequest: ${input.nl}`;
+  const edges = input.schema.relations ?? [];
+  const keys =
+    edges.length > 0
+      ? `\n\nDeclared foreign keys:\n${renderRelations(edges, quote)}`
+      : '';
+  return `Schema:\n${renderSchema(input.schema.tables, quote)}${keys}${focus}${omitted}\n\nRequest: ${input.nl}`;
 };

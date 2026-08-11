@@ -22,6 +22,23 @@ export interface ColumnFact {
   readonly enumValues?: readonly string[];
 }
 
+/**
+ * One declared foreign key, in the same names `SchemaContext.tables` uses, so a
+ * generator can match an edge to a table without re-deriving anything.
+ * `columns[i]` references `refColumns[i]`.
+ *
+ * Without these, which columns join two tables is inferred from their NAMES —
+ * often correctly, since schemas are usually named to be read. The source
+ * already declared the answer, so passing it makes the inference unnecessary
+ * rather than merely likely to succeed.
+ */
+export interface SchemaRelation {
+  readonly from: string;
+  readonly columns: readonly string[];
+  readonly to: string;
+  readonly refColumns: readonly string[];
+}
+
 export interface SchemaContext {
   readonly tables: ReadonlyArray<{
     /** Schema-qualified when a namespace is known (e.g. "sales.orders"), bare
@@ -30,6 +47,14 @@ export interface SchemaContext {
     readonly name: string;
     readonly columns: readonly ColumnFact[];
   }>;
+  /**
+   * Declared foreign keys among `tables` — only edges with BOTH ends present,
+   * since one pointing at a table the model cannot see names a join it cannot
+   * write. Absent when the source cannot report keys or declares none, which is
+   * ordinary: plenty of production schemas declare none. A generator must treat
+   * the list as evidence, never as the set of legal joins.
+   */
+  readonly relations?: readonly SchemaRelation[];
   /**
    * What did not fit the caller's context budget. Reported rather than silently
    * dropped, so the model can say a request needs something it was never shown

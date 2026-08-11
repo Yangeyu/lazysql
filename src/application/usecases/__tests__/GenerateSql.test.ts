@@ -83,6 +83,40 @@ test('a request for missing tables is served once, then the retry must answer', 
   expect(r.sql).toBe('SELECT 1 FROM vendor.invoices');
 });
 
+test('the retry keeps the declared keys the first attempt was given', async () => {
+  // Rebuilding the schema for the retry must not quietly cost the model what it
+  // already had: dropped here, the second attempt joins by name guessing — the
+  // exact failure the keys were sent to prevent, and only on the retry path,
+  // where it would be hardest to notice.
+  const relations = [
+    { from: 'app.shipments', columns: ['parcel_of'], to: 'app.orders', refColumns: ['id'] },
+  ];
+  const seen: (readonly unknown[] | undefined)[] = [];
+  const generator: SqlGenerator = {
+    generate: async (i) => {
+      seen.push(i.schema.relations);
+      return seen.length === 1
+        ? { needTables: ['vendor.invoices'] }
+        : { sql: 'SELECT 1', explanation: '' };
+    },
+  };
+
+  await generateSql(
+    generator,
+    {
+      ...input,
+      schema: {
+        tables: [{ name: 'app.orders', columns: [] }],
+        relations,
+        omitted: { tableCount: 3, schemas: ['vendor'] },
+      },
+    },
+    { lookup: async () => [{ name: 'vendor.invoices', columns: [] }] },
+  );
+
+  expect(seen).toEqual([relations, relations]);
+});
+
 test('without a lookup the generator is never offered the follow-up', async () => {
   let canAsk: boolean | undefined = true;
   const generator: SqlGenerator = {

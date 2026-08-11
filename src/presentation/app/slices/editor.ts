@@ -27,6 +27,7 @@ import type {
   ColumnFact,
   SqlGenerator,
   SchemaContext,
+  SchemaRelation,
 } from '../../../application/ports/SqlGenerator.ts';
 import type { QueryHistoryStore } from '../../../application/ports/QueryHistoryStore.ts';
 import { complete } from '../../completion/sqlCompleter.ts';
@@ -172,6 +173,11 @@ const mentionedIn = (
  * catalog never loaded — is REPORTED, not silently dropped: the model is told
  * how many tables it hasn't seen and which schemas they live in, so it can say a
  * request needs one instead of inventing its columns. (docs/adr/0016 §2)
+ *
+ * The declared keys are then SENT as well, not just spent on the selection: they
+ * decide which tables are relevant AND how those tables join. Only edges with
+ * both ends in the sent set survive — one pointing at a table the model cannot
+ * see names a join it cannot write.
  */
 const schemaContextFor = (
   cat: SchemaCatalog,
@@ -270,16 +276,33 @@ const schemaContextFor = (
     }
   }
 
-  return omittedCount === 0
-    ? { tables }
-    : {
-        tables,
-        omitted: {
-          tableCount: omittedCount,
-          schemas: [...omittedSchemas].sort(),
-          names: omittedNames.sort(),
-        },
-      };
+  // Edges are kept only where BOTH ends were sent: one pointing at a table the
+  // model cannot see names a join it cannot write. This is also why relations
+  // are computed here rather than passed through — the cut above decides which
+  // edges are still meaningful.
+  const sent = new Set(tables.map((t) => t.name));
+  const relations: SchemaRelation[] = [];
+  for (const r of cat.relations) {
+    const from = objectRefKey(r.from);
+    const to = objectRefKey(r.to);
+    if (sent.has(from) && sent.has(to)) {
+      relations.push({ from, columns: r.columns, to, refColumns: r.refColumns });
+    }
+  }
+
+  return {
+    tables,
+    ...(relations.length > 0 ? { relations } : {}),
+    ...(omittedCount === 0
+      ? {}
+      : {
+          omitted: {
+            tableCount: omittedCount,
+            schemas: [...omittedSchemas].sort(),
+            names: omittedNames.sort(),
+          },
+        }),
+  };
 };
 
 /** Presentation wording for a structured danger kind — the dialog headline. */

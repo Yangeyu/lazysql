@@ -57,6 +57,11 @@ const withTables = (
     canRequestTables: false,
     schema: {
       tables: [...input.schema.tables, ...added],
+      // The first attempt's edges still hold. Edges of the newly added tables
+      // are NOT known here — `lookup` resolves columns, not keys — so a table
+      // fetched on request arrives without its declared keys and is joined the
+      // way it would have been before any of this existed.
+      ...(input.schema.relations ? { relations: input.schema.relations } : {}),
       ...(omitted && omitted.tableCount > added.length
         ? {
             omitted: {

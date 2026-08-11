@@ -161,3 +161,55 @@ test('the system prompt explains the column notation and asks for assumptions', 
   expect(s).toContain('resolved with a subquery rather'); // no invented FK literals
   expect(s).toContain('Explain what you ASSUMED');
 });
+
+test('declared foreign keys are rendered as copyable join pairs', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      ...base.schema,
+      relations: [
+        { from: 'orders', columns: ['handled_by'], to: 'users', refColumns: ['id'] },
+      ],
+    },
+  });
+  expect(p).toContain('Declared foreign keys:');
+  expect(p).toContain('orders(handled_by) -> users(id)');
+});
+
+test('a composite key renders both sides paired, in key order', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      ...base.schema,
+      relations: [
+        { from: 'orders', columns: ['a', 'b'], to: 'users', refColumns: ['x', 'y'] },
+      ],
+    },
+  });
+  expect(p).toContain('orders(a, b) -> users(x, y)');
+});
+
+test('a foreign key on a case-sensitive identifier stays quoted and runnable', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      ...base.schema,
+      relations: [
+        {
+          from: 'public.Order',
+          columns: ['userId'],
+          to: 'public.User',
+          refColumns: ['id'],
+        },
+      ],
+    },
+  });
+  expect(p).toContain('public."Order"("userId") -> public."User"(id)');
+});
+
+test('no foreign-key section when the source declares none', () => {
+  expect(buildUserPrompt(base)).not.toContain('Declared foreign keys');
+  expect(
+    buildUserPrompt({ ...base, schema: { ...base.schema, relations: [] } }),
+  ).not.toContain('Declared foreign keys');
+});

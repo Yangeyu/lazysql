@@ -21,7 +21,7 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 - 🧬 **Schema introspection**: tables / views / indexes / sequences / triggers / stored procedures / Postgres enums; inspect an object's columns (enum columns show their allowed values, foreign-key columns show what they point at) and DDL definition
 - 🛡️ **Destructive-operation guard**: a `WHERE`-less `UPDATE/DELETE`, `DROP`, or `TRUNCATE` always pops a **centered confirmation dialog** echoing the full SQL to be run; when a Postgres `DROP` fails due to dependents, it offers a `CASCADE` retry and **names the objects that would be dropped along with it**
 - 🌳 **Object tree**: filter objects by name with `/` or `f` (live-narrows as you type) · auto-refreshes after a successful DDL (`CREATE/DROP/ALTER/…`)
-- 🤖 **NL→SQL**: press `^G`, type natural language, and the LLM generates SQL **placed into the editor for review** (never auto-executed); `↑/↓` recalls submitted prompts from the active connection's in-memory session, `esc` or clicking a pane/SQL editing area exits the prompt, `esc` cancels an in-flight request, and destructive statements are flagged with a red ⚠
+- 🤖 **NL→SQL**: press `^G`, type natural language, and the LLM generates SQL **placed into the editor for review** (never auto-executed); `↑/↓` recalls submitted prompts from the active connection's in-memory session, `esc` or clicking a pane/SQL editing area exits the prompt, `esc` cancels an in-flight request, and destructive statements are flagged with a red ⚠ — and after a run fails, `^F` sends the statement + the database's error back to the model and lands the rewrite in the editor for review
 - 🗂️ **Connection management**: multi-connection config · create / edit / test connections in-TUI · passwords stored separately from config (optional OS Keychain) · **SSH tunnel** to databases behind a bastion (key/agent auth, `~/.ssh/config` aliases work)
 - 🖱️ **Modern terminal UX**: mouse / scroll wheel · system-clipboard copy · full-cell inspector (long text wraps by display width, no CJK truncation)
 
@@ -104,6 +104,7 @@ vim-style, panel-based. Grouped by context below; the full list is in-app via `?
 | `:` | Enter and focus the SQL editor (expands it if collapsed) |
 | `^O` | Expand / collapse the SQL editor — collapsed it is a one-line echo of the SQL behind the grid |
 | `^G` | Ask in natural language (opens the SQL editor) |
+| `^F` | Ask AI to fix the failed SQL — the statement and the database error are sent to the provider, the rewrite lands in the editor for review (only offered after a run failed) |
 | `tab` | Toggle focus between tree ↔ results |
 | `^H` / `^L` | Focus the tree / the results grid directly |
 | `^⇧-` / `^⇧+` | Shrink / widen the connections sidebar |
@@ -175,6 +176,7 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | `^P` / `^N` | Previous / next history entry |
 | `^T` | Toggle schema-aware completion |
 | `^G` | Generate SQL from natural language (`esc` or clicking a pane/SQL editing area exits the prompt; `esc` cancels generation) |
+| `^F` | Fix the failed SQL with AI — statement + database error sent to the provider, rewrite lands in the editor for review (offered after a run fails) |
 | `↑` / `↓` (Ask AI) | Recall the previous / next submitted prompt (memory-only; cleared on connection switch) |
 | `^C` | Clear the draft |
 | `^O` | Collapse the editor to its one-line echo bar (the draft is kept, flagged `(draft)`) |
@@ -262,6 +264,8 @@ The provider is isolated behind the `SqlGenerator` port; **without an API key, `
 
 **When the guess is wrong.** Tables that weren't sent are still listed *by name*, and the model can ask for any of them instead of answering from a table that merely looks similar — lazysql fills in that table's columns and asks once more. Exactly once, and only when something was held back, so an ordinary question is still a single round trip.
 
+**When the SQL is wrong.** If a generated (or hand-written) statement fails to run, `^F` sends the statement **and the database's error verbatim** back to the model to rewrite it — the repaired draft still lands in the editor for review, never auto-executed. One attempt: a repair that still fails just leaves the error up for a manual fix. Note the error may contain data values, so the statement + error are only sent when you press `^F`.
+
 `config.yml`:
 
 ```yaml
@@ -321,9 +325,10 @@ bun start          # run from source (the launch-arg forms from Usage work here 
 bun run typecheck   # strict type check
 bun test            # unit + five-engine adapter contracts + persistence + headless TUI integration
 bun run eval        # NL→SQL execution accuracy against the seeded DB (needs an API key; skips without one)
+bun run eval --update-baseline   # record this run as the new regression baseline
 ```
 
-`bun run eval` is the judge for anything touching the prompt or the schema context: it drives the real path (store → catalog → provider), runs the generated SQL and the golden SQL against `data/sample.db`, and compares result sets. It is deliberately outside `bun test` — it needs a live provider, so it skips gracefully when no API key or seed database is present.
+`bun run eval` is the judge for anything touching the prompt or the schema context: it drives the real path (store → catalog → provider), runs the generated SQL and the golden SQL against `data/sample.db`, and compares result sets. Cases live in `scripts/eval/cases.yaml`; once `scripts/eval/baseline.json` exists, a run that makes a previously-ok case fail exits 1 (renew explicitly after an intended change; a different provider/model or a reseeded fixture skips the gate). It is deliberately outside `bun test` — it needs a live provider, so it skips gracefully when no API key or seed database is present.
 
 The objective judge of "done" is `bun run typecheck && bun test` all green. Every data-source adapter passes **the same contract test suite** (the executable acceptance of LSP); contract tests need a reachable real database and **skip automatically when unreachable**, so a machine without Docker won't fail. To run the full contracts, start the matching containers:
 

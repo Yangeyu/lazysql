@@ -202,6 +202,7 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
   默认 **Qwen（百炼）**（配 `DASHSCOPE_API_KEY`），可切 **Claude** 或任意 OpenAI 兼容 provider
   （DeepSeek / Moonshot / 本地 Ollama）—— 新增只动 `adapters/llm/`，见 `adr/0004`。
 - **只读优先**：默认生成 `SELECT`，写/DDL 需显式开启 + 二次确认。
+- **修复闭环（`^F`）**：生成的（或手写的）语句运行失败后，用户可按 `^F` 把**失败语句 + 数据库报错原文**发回 provider 改写——改写的草稿仍填入编辑器供审查，绝不自动执行；**单轮**（与 TableRequest 上限同一纪律，LLM 循环=挂起+账单）。报错可能有数据值，只有用户按 `^F` 才外发（显式按键 = 知情同意）。`GenerateInput.fix` 存在时用例强关 `canRequestTables`——手里有具体语句，要表无从谈起；修复还附上 `nlHistory` 最近一条 prompt 作为意图锚点。
 - **Prompt 历史不落盘**：presentation 只保留当前连接最近 50 条已提交 prompt（连续重复去重）；
   `↑/↓` 的浏览位置与未提交草稿归原生 input，切换/断开连接即清空，不经 `QueryHistoryStore`。
 - **Prompt 拥有 editor 焦点**：`beginNl` 原子进入 `mode:'nl'` + `focus:'editor'` 并展开编辑器；
@@ -392,7 +393,7 @@ src/
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
 | TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
-| **NL→SQL 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——对 seed 库跑真实链路（store → catalog → provider），按**执行准确率**判分：跑生成的 SQL 与标准 SQL，比对结果集（列序/别名无关，值相关） | prompt 与 schema 上下文的改动**必须有裁判**，否则「这个信息应该有帮助」只是审美判断。不进 `bun test`：需真实 provider，无 API key / 无 seed 库时优雅跳过 |
+| **NL→SQL 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——用例集版本化在 `scripts/eval/cases.yaml`，对 seed 库跑真实链路（store → catalog → provider），按**执行准确率**判分：跑生成的 SQL 与标准 SQL，比对结果集（列序/别名无关，值相关）。**回归门槛**：`scripts/eval/baseline.json` 记录一次已知好运行的逐用例 verdict + provider/model + 行数指纹；此后凡**基线 ok 的用例变红**（或总分下滑）即 exit 1——prompt 与 schema 上下文的改动**必须有裁判**，否则「这个信息应该有帮助」只是审美判断。provider/model 或 seed 指纹不匹配时门槛自动跳过（不可比 = 不同实验）；有意变更后用 `--update-baseline` 续记，基线文件在 git 里，diff 即能力变化史。不进 `bun test`：需真实 provider，无 API key / 无 seed 库时优雅跳过 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
 

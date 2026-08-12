@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.28](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.28) - 2026-08-12
+
+### Features
+
+- **llm:** Give the model column facts within a context budget ([a6bdf3b](https://github.com/Yangeyu/lazysql/commit/a6bdf3bbf9eebdecfef158029e5af55c1c01e846))
+- **datasource:** Read declared foreign keys as an optional capability ([bb0e175](https://github.com/Yangeyu/lazysql/commit/bb0e17529972d92f856578c4125f640134ab5998))
+- **llm:** Pick the NL→SQL schema context by declared relations ([212f015](https://github.com/Yangeyu/lazysql/commit/212f0151a5ce922bc8cd5be5f8455dce4dbfcd7b))
+- **schema:** Show declared foreign keys in the DDL tab ([ad74451](https://github.com/Yangeyu/lazysql/commit/ad744518785ac9ef6ef5bbb18d5c64b418121cdd))
+- **llm:** Always send a table the question names ([8d5ca55](https://github.com/Yangeyu/lazysql/commit/8d5ca557a9f9c88b0c8e70d700ff515f83061029))
+- **llm:** Let the model ask once for a table it was not sent ([101ae5f](https://github.com/Yangeyu/lazysql/commit/101ae5f9001ff982342d5666f2f6338b843f7623))
+- **llm:** Send the declared foreign keys, not only select by them ([446deec](https://github.com/Yangeyu/lazysql/commit/446deec1b1381331d7ebdb5da285c741fb6b09ae))
+
+### Bug Fixes
+
+- **datasource:** Keep two foreign keys between the same tables apart ([27d2377](https://github.com/Yangeyu/lazysql/commit/27d2377d789b4b542cb44390d7ef93bce36354d4))
+- **llm:** Report a table whose columns were never loaded ([9641226](https://github.com/Yangeyu/lazysql/commit/9641226322ebd86a02e964ed10ae42d2ead48dc5))
+
+### Performance
+
+- **schema:** Describe every object in one round trip ([87e2bdd](https://github.com/Yangeyu/lazysql/commit/87e2bdd234385ed08437469d32811a2744a78bd9))
+
+### Documentation
+
+- **repo:** Record the NL→SQL schema context decision ([697df07](https://github.com/Yangeyu/lazysql/commit/697df07c7670c52a55d3394fdaf2b4539f31490c))
+- **repo:** Bound the foreign-key finding to what was actually measured ([0337986](https://github.com/Yangeyu/lazysql/commit/03379860bc23519cd598054c100e933b1fc0f16e))
+- **llm:** Re-measure the schema context decision on a sound case set ([3575555](https://github.com/Yangeyu/lazysql/commit/35755556a98460c0a0036ccb60178e561d129365))
+
 ## [0.1.27](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.27) - 2026-08-10
 
 ### Features

@@ -1,0 +1,25 @@
+{
+  "casesVersion": 1,
+  "fingerprint": "120/300/4/200/15",
+  "provider": "alibaba",
+  "model": "qwen3.7-plus",
+  "passed": 15,
+  "total": 15,
+  "verdicts": {
+    "filter-equality": "ok",
+    "paid-orders": "ok",
+    "filter-range": "ok",
+    "group-by": "ok",
+    "join-inner-max": "ok",
+    "join-inner-filter": "ok",
+    "join-outer": "ok",
+    "having": "ok",
+    "subquery-aggregate": "ok",
+    "join-sum-max": "ok",
+    "join-by-name": "ok",
+    "two-keys-one-table": "ok",
+    "two-hop-by-name": "ok",
+    "insert-order": "ok",
+    "insert-by-name": "ok"
+  }
+}

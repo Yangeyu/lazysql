@@ -1810,3 +1810,73 @@ test('refreshQuery refuses to re-run a write — a notice points back to the edi
   expect(executed.length).toBe(1); // the INSERT did NOT run again
   expect(store.getState().notice).toContain('editor');
 });
+
+// ── repair: a failed statement is sent back to the model with its error ──
+
+test('repairFromError sends the failed statement + error and fills the editor for review', async () => {
+  const source = {
+    ...fakeSource,
+    capabilities: () => new CapabilitySet([Capability.Query]),
+    execute: async () => {
+      throw new Error('no such column: totl');
+    },
+  } as unknown as DataSource;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  const seen: { fix?: { sql: string; error: string }; nl: string }[] = [];
+  const generator: SqlGenerator = {
+    generate: async (i) => {
+      seen.push({ fix: i.fix, nl: i.nl });
+      return { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
+    },
+  };
+  const store = createAppStore({
+    connectionService: { ...serviceFor(profile), open: async () => ok(source) },
+    generator,
+    initial: profile,
+  });
+  await store.getState().init();
+  // The last submitted NL prompt is the surviving record of intent for the repair.
+  await store.getState().generateFromNl('sum the order totals');
+  expect(store.getState().queryText).toBe('SELECT total FROM orders'); // generated draft
+
+  store.getState().setQuery('SELECT totl FROM orders');
+  await store.getState().executeQuery();
+
+  const failed = store.getState();
+  expect(failed.queryError).toBe('no such column: totl');
+  expect(failed.failedSql).toBe('SELECT totl FROM orders');
+
+  await store.getState().repairFromError();
+
+  const s = store.getState();
+  expect(seen[1]?.fix).toEqual({
+    sql: 'SELECT totl FROM orders',
+    error: 'no such column: totl',
+  });
+  expect(seen[1]?.nl).toBe('sum the order totals'); // intent survives into the repair
+  expect(s.queryText).toBe('SELECT total FROM orders'); // repaired draft, in the editor
+  expect(s.failedSql).toBeNull();
+  expect(s.nlKind).toBe('read');
+  expect(s.result).toBeNull(); // repair does NOT execute — review first (§5.2)
+});
+
+test('repairFromError without a failure does nothing', async () => {
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  let called = false;
+  const generator: SqlGenerator = {
+    generate: async () => {
+      called = true;
+      return { sql: 'SELECT 1', explanation: '' };
+    },
+  };
+  const store = createAppStore({
+    connectionService: serviceFor(profile),
+    generator,
+  });
+  await store.getState().init();
+
+  await store.getState().repairFromError();
+
+  expect(called).toBe(false);
+  expect(store.getState().mode).toBe('normal');
+});

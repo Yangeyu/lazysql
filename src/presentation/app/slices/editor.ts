@@ -346,6 +346,7 @@ export type EditorActions = Pick<
   | 'beginNl'
   | 'cancelNl'
   | 'generateFromNl'
+  | 'repairFromError'
 >;
 
 export interface EditorSlice {
@@ -370,7 +371,12 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     set({ loading: true, queryError: null, notice: null });
     const r = await runQuery(active, text);
     if (!r.ok) {
-      set({ loading: false, queryError: r.error.message, queryElapsedMs: null });
+      set({
+        loading: false,
+        queryError: r.error.message,
+        failedSql: text,
+        queryElapsedMs: null,
+      });
       // A DROP refused because dependents exist can be retried with CASCADE —
       // a heavier hammer, so it gets its own confirm rather than auto-running.
       // Name the objects CASCADE would also drop so the choice is informed.
@@ -416,6 +422,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       total: r.value.result.rows.length,
       queryElapsedMs: r.value.elapsedMs,
       queryError: null,
+      failedSql: null,
       gridRow: 0,
       gridCol: 0,
       mainTab: 'data',
@@ -608,7 +615,11 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       set({
         queryText: value,
         editorCaret: c,
-        ...(changed ? { historyIndex: null, queryError: null } : {}),
+        // A real edit drops the last run's error AND its failed statement — both
+        // described the OLD text, so keeping them would outrank (and hide) the
+        // completions this keystroke just produced, and ^F would repair a
+        // statement that is no longer in front of the user.
+        ...(changed ? { historyIndex: null, queryError: null, failedSql: null } : {}),
         completions: get().completionsOn ? completionsFor(value, c) : [],
       });
     },
@@ -806,6 +817,53 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         nlExplanation: r.value.explanation,
         nlKind: r.value.kind,
         completions: [],
+        focus: 'editor',
+        editorExpanded: true,
+      });
+    },
+
+    /** Ask AI to rewrite the last failed statement. The statement + the
+     *  database's error go to the provider — an explicit user action is the
+     *  consent, and the rewritten draft still lands in the editor for review,
+     *  never auto-executed. One attempt: a repair that fails leaves the error
+     *  up, and the loop could not be clamped without lying about when it ends. */
+    repairFromError: async () => {
+      const { failedSql, queryError, current, nlHistory } = get();
+      if (!generator || !failedSql || !queryError) return;
+      generationAbort?.abort();
+      const controller = new AbortController();
+      generationAbort = controller;
+      set({ mode: 'generating', queryError: null, notice: null });
+      if (!get().catalog) await buildCatalog();
+      if (generationAbort !== controller) return;
+      // The last submitted prompt is the closest surviving record of intent —
+      // losing it would leave the model to re-derive a question it was never asked.
+      const nl = nlHistory.at(-1) ?? '';
+      const schema: SchemaContext = (() => {
+        const cat = get().catalog;
+        return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
+      })();
+      const profile = activeProfile();
+      const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
+      const r = await generateSql(
+        generator,
+        { nl, schema, dialect, fix: { sql: failedSql, error: queryError } },
+        { signal: controller.signal },
+      );
+      if (generationAbort !== controller) return;
+      generationAbort = null;
+      if (!r.ok) {
+        set({ mode: 'normal', queryError: r.error.message });
+        return;
+      }
+      set({
+        mode: 'normal',
+        queryText: r.value.sql,
+        editorCaret: r.value.sql.length,
+        nlExplanation: r.value.explanation,
+        nlKind: r.value.kind,
+        completions: [],
+        failedSql: null,
         focus: 'editor',
         editorExpanded: true,
       });

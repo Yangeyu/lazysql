@@ -326,6 +326,9 @@ export interface AppState {
    *  the widget — drives completion context and programmatic cursor placement. */
   editorCaret: number;
   queryError: string | null;
+  /** The statement whose failure produced `queryError` — the repair (`^F`) target,
+   *  kept apart from the editor draft so a later edit cannot change what failed. */
+  failedSql: string | null;
   queryElapsedMs: number | null;
   history: string[];
   historyIndex: number | null;
@@ -521,6 +524,10 @@ export interface AppState {
   cancelNl: () => void;
   /** Generate SQL from the natural-language prompt typed in the native input. */
   generateFromNl: (prompt: string) => Promise<void>;
+  /** Ask AI to rewrite the failed statement (`failedSql`) against its error —
+   *  the statement + the database error are sent to the provider, and the
+   *  rewritten draft lands in the editor for review, never auto-executed. */
+  repairFromError: () => Promise<void>;
 }
 
 export type AppStore = StoreApi<AppState>;
@@ -689,6 +696,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         cellView: null,
         queryText: '',
         queryError: null,
+        failedSql: null,
         history: [],
         historyIndex: null,
         catalog: null,
@@ -758,6 +766,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       queryText: '',
       editorCaret: 0,
       queryError: null,
+      failedSql: null,
       queryElapsedMs: null,
       history: [],
       historyIndex: null,

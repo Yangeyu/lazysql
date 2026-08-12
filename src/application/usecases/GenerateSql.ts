@@ -80,9 +80,14 @@ export const generateSql = async (
   options: GenerateOptions = {},
 ): Promise<Result<GeneratedQuery, Error>> => {
   const { signal, lookup } = options;
+  // A repair has a concrete statement in hand — asking for more tables cannot
+  // serve it, so the follow-up is off for `fix` inputs even when a lookup is
+  // offered (the offer is meaningless there, and a generator that asks anyway
+  // would stall a repair the user is already waiting on).
+  const canAsk = lookup !== undefined && input.fix === undefined;
   try {
     const first = await generator.generate(
-      { ...input, canRequestTables: lookup !== undefined },
+      { ...input, canRequestTables: canAsk },
       signal,
     );
     const out = isTableRequest(first)

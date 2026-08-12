@@ -175,5 +175,12 @@ export const buildUserPrompt = (input: GenerateInput): string => {
     edges.length > 0
       ? `\n\nDeclared foreign keys:\n${renderRelations(edges, quote)}`
       : '';
-  return `Schema:\n${renderSchema(input.schema.tables, quote)}${keys}${focus}${omitted}\n\nRequest: ${input.nl}`;
+  // The repair block: a failed statement + the database's error, verbatim.
+  // `error` is operator-shaped, not data the model should restructure — the
+  // rewrite's job is to keep the statement's intent while making the error
+  // go away, and reviewing it still happens on the caller's side.
+  const fix = input.fix
+    ? `\n\nA statement for the request FAILED to run. Rewrite it so it does what the request asks — change only what the error demands, never the request's intent.\n\nStatement that failed:\n${input.fix.sql}\n\nDatabase error (verbatim):\n${input.fix.error}`
+    : '';
+  return `Schema:\n${renderSchema(input.schema.tables, quote)}${keys}${focus}${omitted}\n\nRequest: ${input.nl}${fix}`;
 };

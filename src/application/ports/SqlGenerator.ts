@@ -93,6 +93,15 @@ export interface GenerateInput {
    * table in `schema`. Absent when the user isn't on a table.
    */
   readonly focus?: string;
+  /**
+   * A statement that failed to run, and the database's error verbatim. The
+   * model rewrites the statement so it keeps its intent and satisfies the
+   * error — a repair, not a fresh generation. The error may contain data
+   * values, so the caller only sets this after the user asked for a repair.
+   * When set, the follow-up tool is disabled: a concrete statement in hand
+   * takes precedence over asking for tables, which is a generation-path tool.
+   */
+  readonly fix?: { readonly sql: string; readonly error: string };
 }
 
 export interface GeneratedSql {

@@ -35,7 +35,7 @@ test('deriveContext falls back to plain pane focus', () => {
 });
 
 test('footerHints and helpGroups read the same registry for a context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
   expect(footerHints('grid', flags)).toContain('sort');
   expect(footerHints('grid', flags)).toContain('export'); // X export the view (ADR 0012)
   expect(footerHints('sidebar', flags)).toContain('export'); // X export the selected table
@@ -43,7 +43,7 @@ test('footerHints and helpGroups read the same registry for a context', () => {
 });
 
 test('footerHints curates to the primary actions; the ? panel keeps the full list', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
   // Movement (hint 'row') is muscle memory — omitted from the curated footer…
   expect(footerHints('grid', flags)).not.toContain('row');
   // …but the `?` overlay still lists it, deduped (up AND k → one 'row' entry).
@@ -57,7 +57,7 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
 });
 
 test('footerHints pins q quit · ? help at the end of a nav context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
   const bar = footerHints('sidebar', flags);
   expect(bar).toContain('quit');
   expect(bar).toContain('help');
@@ -69,7 +69,7 @@ test('footerHints pins q quit · ? help at the end of a nav context', () => {
 });
 
 test('footerHints leads with the action that reopens dismissed error details', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: true, filterReturnAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: true, filterReturnAvailable: false, fixAvailable: false };
   expect(footerHints('grid', flags).startsWith('! details')).toBe(true);
   expect(helpGroups('grid', flags)[1]?.bindings.some((b) => b.hint === 'details')).toBe(true);
 });
@@ -152,7 +152,7 @@ test('dispatchKey: 0/$ jump the column cursor to the first / last column', () =>
 test('the column-ends jump carries its own hint, so the ? overlay lists it', () => {
   // `shown()` dedupes by hint: reusing the 'col' of ←/→ h/l would silently drop
   // this row from the footer and the overlay while the key still fired.
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
   const gridGroup = helpGroups('grid', flags)[0];
   expect(gridGroup?.bindings.filter((b) => b.hint === 'col ends').length).toBe(1);
 });

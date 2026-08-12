@@ -43,6 +43,8 @@ export interface KeyFlags {
   readonly errorAvailable: boolean;
   /** A committed grid filter has a one-level browse/cell return point. */
   readonly filterReturnAvailable: boolean;
+  /** A failed statement + its error are present, so `^F` can ask AI to repair. */
+  readonly fixAvailable: boolean;
 }
 
 /** The effects a binding may need that the store doesn't own: leaving the
@@ -147,6 +149,7 @@ const GLOBAL: readonly KeyBinding[] = [
   { keys: ':', hint: 'sql', desc: 'Open the SQL query editor', match: [':'], enabled: (f) => f.queryable, primary: true, run: (s) => s.focusPane('editor') },
   { keys: '^O', hint: 'sql pane', desc: 'Expand / collapse the SQL editor (collapsed: a one-line echo of the current SQL)', match: ['^o'], enabled: (f) => f.queryable, run: (s) => s.toggleEditorExpanded() },
   { keys: '^G', hint: 'ask AI', desc: 'Ask in natural language (opens the SQL editor)', match: ['^g'], enabled: (f) => f.queryable && f.nlAvailable, run: (s) => s.beginNl() },
+  { keys: '^F', hint: 'fix', desc: 'Ask AI to rewrite the failed SQL (sends it with the database error)', match: ['^f'], enabled: (f) => f.fixAvailable, run: (s) => void s.repairFromError() },
   { keys: 'tab', hint: 'pane', desc: 'Toggle focus: tree ↔ results', match: ['tab'], run: (s) => s.cycleFocus() },
   // Direct pane jumps (vim-style). ^H needs the kitty keyboard protocol — legacy
   // terminals send it as backspace; degrades silently there (ADR 0007).
@@ -249,6 +252,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '^P/^N', hint: 'history', desc: 'Previous / next history entry', match: ['^n'], run: (s) => s.historyNext() },
       { keys: '^T', hint: 'compl', desc: 'Toggle schema completion on/off', match: ['^t'], run: (s) => s.toggleCompletions() },
       { keys: '^G', hint: 'ask AI', desc: 'Generate SQL from natural language', match: ['^g'], enabled: (f) => f.nlAvailable, run: (s) => s.beginNl() },
+{ keys: '^F', hint: 'fix', desc: 'Ask AI to rewrite the failed SQL (sends it with the database error)', match: ['^f'], enabled: (f) => f.fixAvailable, primary: true, run: (s) => void s.repairFromError() },
       // ^C is intercepted ahead of the context loop (dispatchKey) — doc-only here.
       { keys: '^C', hint: 'clear', desc: 'Clear the editor draft' },
       { keys: '^O', hint: 'hide', desc: 'Collapse the editor to its one-line echo bar (draft kept)', match: ['^o'], run: (s) => s.toggleEditorExpanded() },
@@ -468,6 +472,7 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
     nlAvailable: s.nlAvailable,
     errorAvailable: s.error !== null,
     filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
+    fixAvailable: s.nlAvailable && s.failedSql !== null && s.queryError !== null,
   };
   const context = deriveContext(s);
   const group = GROUPS[context];

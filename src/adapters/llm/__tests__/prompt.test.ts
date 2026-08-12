@@ -213,3 +213,31 @@ test('no foreign-key section when the source declares none', () => {
     buildUserPrompt({ ...base, schema: { ...base.schema, relations: [] } }),
   ).not.toContain('Declared foreign keys');
 });
+
+// ── repair: a failing statement + the database error, sent verbatim ──
+
+test('a failed statement and the database error are rendered verbatim for a repair', () => {
+  const p = buildUserPrompt({
+    ...base,
+    fix: {
+      sql: 'SELECT totl FROM orders',
+      error: 'no such column: totl',
+    },
+  });
+  expect(p).toContain('Statement that failed:');
+  expect(p).toContain('SELECT totl FROM orders');
+  expect(p).toContain('Database error (verbatim):');
+  expect(p).toContain('no such column: totl');
+});
+
+test('a repair keeps the request line, since the rewrite must preserve intent', () => {
+  const p = buildUserPrompt({
+    ...base,
+    fix: { sql: 'SELECT totl FROM orders', error: 'no such column: totl' },
+  });
+  expect(p).toContain('Request: latest 10 rows');
+});
+
+test('no repair block when nothing failed', () => {
+  expect(buildUserPrompt(base)).not.toContain('Statement that failed');
+});

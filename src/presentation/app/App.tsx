@@ -96,6 +96,7 @@ export const App = ({ clipboard }: AppProps) => {
   const editorCaret = useApp((s) => s.editorCaret);
   const statement = useApp((s) => s.statement);
   const queryError = useApp((s) => s.queryError);
+  const failedSql = useApp((s) => s.failedSql);
   const queryElapsedMs = useApp((s) => s.queryElapsedMs);
   const completions = useApp((s) => s.completions);
   const completionsOn = useApp((s) => s.completionsOn);
@@ -168,6 +169,7 @@ export const App = ({ clipboard }: AppProps) => {
     nlAvailable,
     errorAvailable: error !== null,
     filterReturnAvailable,
+    fixAvailable: nlAvailable && failedSql !== null && queryError !== null,
   };
   const context = deriveContext({ cellView, mode, focus, surface, mainTab });
 

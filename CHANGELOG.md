@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.29](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.29) - 2026-08-13
+
+### Features
+
+- **llm:** Fix a failed statement with ^F ([41d5f93](https://github.com/Yangeyu/lazysql/commit/41d5f93e8057f2b5ceefc3472d54a28a457b2264))
+
+### Documentation
+
+- **repo:** Describe the ^F repair loop and the eval regression gate ([8404db0](https://github.com/Yangeyu/lazysql/commit/8404db02f859870a6738b28f14664ca465ca9b7e))
+- **repo:** Describe the ^F repair loop and the eval regression gate ([853daed](https://github.com/Yangeyu/lazysql/commit/853daed416ee0140d7df0ecc764286b68df6f0a2))
+
 ## [0.1.28](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.28) - 2026-08-12
 
 ### Features

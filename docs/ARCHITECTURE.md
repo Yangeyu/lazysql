@@ -161,21 +161,28 @@ SqlDataSource ──持有──▶ Dialect (接口)
 
 ```ts
 // application/ports/SqlGenerator.ts
+type SqlDraftTask =
+  | { kind: 'generate'; prompt: string; focus?: string }
+  | { kind: 'repair'; statement: string; databaseError: string }
+
 interface SqlGenerator {
   generate(input: {
-    nl: string                  // 用户自然语言
+    task: SqlDraftTask          // 生成与修复互斥，不共享含义不明的可选字段
     schema: SchemaContext       // 表 → ColumnFact[]（名/类型/主键/可空/枚举值）+ 未送出的表名单
     dialect: string             // 方言标签，如 "PostgreSQL"
-    focus?: string              // 当前浏览的表（歧义时的偏好）
     canRequestTables?: boolean  // 调用方能否兑现「我还需要某张表」
-  }, signal?: AbortSignal): Promise<GeneratedSql | TableRequest> // cooperative cancellation
+  }, signal?: AbortSignal): Promise<GeneratedSql | TableRequest>
 }
 ```
+
+`task` 是判别联合：自然语言 prompt 只存在于 `generate`，失败语句与数据库诊断只存在于
+`repair`。因此手写 SQL 可独立修复，修复也不可能误借上一条无关的 prompt。
 
 `SchemaContext` 是补全用的 `SchemaCatalog` 的**投影**，不是它本身：补全只要名字，生成 SQL 还要类型、
 主键、可空与枚举取值（枚举字面量往往是领域词，模型无从猜起）。选表按
 「**问题点名的表** → 聚焦表 → 沿已声明外键 2 跳 → 聚焦表所在命名空间」，其余只报**表名**（列不发），
-列预算仍是上限。**关系是导航依据，不是 prompt 内容**——把关系图写给模型看实测无增益，见 adr/0016。
+列预算仍是上限。只发送两端都在上下文中的**已声明外键**，既参与选表，也作为可复制的 join 事实进入
+prompt；没有声明不等于禁止连接。早期评测未量出外键文本的平均分收益，因此不据此声称提分，边界见 adr/0016。
 
 返回值是联合而非单一形状：模型可以答「这个请求需要一张你没给我的表」并点名。用例
 （`GenerateSql`）兑现一次——从已在内存的 catalog 取列，必要时才 `describe` 一次——然后**关掉追问**
@@ -188,21 +195,26 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
 ### 5.2 NL→SQL 安全链路（绝不自动执行破坏性语句）
 
 ```
-用户输入自然语言
+用户输入自然语言，或编辑 SQL 草稿
    │
    ▼ ① 收集相关 schema（按表名/关键词裁剪，控制 token）
-   ▼ ② SqlGenerator.generate(signal) —— 经 provider 适配器（默认 Qwen/百炼，可切 Claude；esc 可取消）
-   ▼ ③ 静态分析生成的 SQL（node-sql-parser）：判定读/写/DDL、标记破坏性
-   ▼ ④ 【强制】在编辑器中展示 SQL + 解释，等待用户确认
-   ▼ ⑤ 写操作 → 先 EXPLAIN/dry-run，二次确认
-   ▼ ⑥ 执行 → 结果回灌网格
+   ▼ ② SqlGenerator.generate(signal) —— 仅生成路径；手写 SQL 不经过 LLM
+   ▼ ③ 按首关键字分类；dangerKind 标记无 WHERE 的 UPDATE/DELETE、DROP、TRUNCATE
+   ▼ ④ 【强制】LLM 产物只填入编辑器，等待用户审阅并按 Enter
+   ▼ ⑤ dangerKind 命中 → y/n 确认；其余语句执行
+   ▼ ⑥ 结果回灌网格；数据库拒绝则原子记录 statement + databaseError
 ```
 
 - Provider 无关：`SqlGenerator` 端口即抽象，`createSqlGenerator` 按 env 选 provider。
   默认 **Qwen（百炼）**（配 `DASHSCOPE_API_KEY`），可切 **Claude** 或任意 OpenAI 兼容 provider
   （DeepSeek / Moonshot / 本地 Ollama）—— 新增只动 `adapters/llm/`，见 `adr/0004`。
-- **只读优先**：默认生成 `SELECT`，写/DDL 需显式开启 + 二次确认。
-- **修复闭环（`^F`）**：生成的（或手写的）语句运行失败后，用户可按 `^F` 把**失败语句 + 数据库报错原文**发回 provider 改写——改写的草稿仍填入编辑器供审查，绝不自动执行；**单轮**（与 TableRequest 上限同一纪律，LLM 循环=挂起+账单）。报错可能有数据值，只有用户按 `^F` 才外发（显式按键 = 知情同意）。`GenerateInput.fix` 存在时用例强关 `canRequestTables`——手里有具体语句，要表无从谈起；修复还附上 `nlHistory` 最近一条 prompt 作为意图锚点。
+- **只读优先**：system prompt 要求除非请求明确修改数据，否则生成读语句。所有 LLM 产物都先落编辑器；
+  当前额外 y/n 保护的范围以 `dangerKind` 为准，不虚构尚未实现的 EXPLAIN/dry-run。
+- **修复闭环（`^F`）**：`queryFailure` 是 `{ statement, databaseError }` 的原子状态，和 provider/
+  配置反馈 `assistantError` 分离。用户按 `^F` 才把这两个字段发给 provider；不附加 `nlHistory`，
+  改写结果只替换编辑器草稿。每次按键只发起一次修复（若上下文裁剪遗漏表，可走一次有上限的
+  `TableRequest`）；不会自动重试。用户审阅、再次执行后若数据库仍拒绝，会形成新的 `queryFailure`，
+  此时可再次显式按 `^F`。任何真实编辑/历史替换/新生成都会使旧失败失效。详见 ADR 0017。
 - **Prompt 历史不落盘**：presentation 只保留当前连接最近 50 条已提交 prompt（连续重复去重）；
   `↑/↓` 的浏览位置与未提交草稿归原生 input，切换/断开连接即清空，不经 `QueryHistoryStore`。
 - **Prompt 拥有 editor 焦点**：`beginNl` 原子进入 `mode:'nl'` + `focus:'editor'` 并展开编辑器；
@@ -217,7 +229,7 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
 
 ```
 SchemaAwareCompleter:
-  光标上下文(node-sql-parser tokenize)
+  光标前缀的本地 token / identifier 扫描
     ├─ FROM/JOIN 后 → 补全表/集合名（来自最近一次 introspect 快照）
     ├─ SELECT/WHERE 中 → 补全当前表的列名（含类型提示）
     └─ 句首 → 补全 SQL 关键字
@@ -393,7 +405,7 @@ src/
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
 | TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
-| **NL→SQL 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——用例集版本化在 `scripts/eval/cases.yaml`，对 seed 库跑真实链路（store → catalog → provider），按**执行准确率**判分：跑生成的 SQL 与标准 SQL，比对结果集（列序/别名无关，值相关）。**回归门槛**：`scripts/eval/baseline.json` 记录一次已知好运行的逐用例 verdict + provider/model + 行数指纹；此后凡**基线 ok 的用例变红**（或总分下滑）即 exit 1——prompt 与 schema 上下文的改动**必须有裁判**，否则「这个信息应该有帮助」只是审美判断。provider/model 或 seed 指纹不匹配时门槛自动跳过（不可比 = 不同实验）；有意变更后用 `--update-baseline` 续记，基线文件在 git 里，diff 即能力变化史。不进 `bun test`：需真实 provider，无 API key / 无 seed 库时优雅跳过 |
+| **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——版本化用例跑真实链路（store → catalog → provider）；`generate` 比较生成 SQL，`repair` 先执行坏 SQL、取得真实数据库诊断，再走 `repairFailedQuery`。读语句按执行结果判分；写语句在隔离的 seed 副本上真实执行，按业务后置条件的前后差值判定，不做 SQL 子串匹配。baseline 记录逐例 verdict + provider/model + seed 的有序 schema/全量数据 SHA-256；仅身份与用例清单完全一致时比较回归。**无基线、身份不符、用例不符均不放行失败结果**，而是要求当前 100% 通过；baseline 格式错误直接失败，`--update-baseline` 也只接受全绿运行。纯门禁逻辑在 `bun test` 内；真实 provider 评测不进单测，无 API key / 无 seed 库时才优雅跳过。详见 ADR 0017 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
 

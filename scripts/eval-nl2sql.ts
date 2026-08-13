@@ -9,17 +9,17 @@
  * reconstruction. Scoring is execution accuracy: run the model's SQL and the
  * golden SQL against the seeded database and compare result sets as a multiset
  * of row values, so column order and aliases don't matter but values do. Only
- * SELECT is ever executed; a generated write is judged structurally.
+ * Reads compare result sets. Writes execute against an isolated fixture copy
+ * and must satisfy a versioned postcondition, so formatting cannot affect the
+ * verdict and the canonical seed is never mutated.
  *
  *   bun run seed && bun run eval
  *   bun run eval --update-baseline   # record this run as the new baseline
  *
- * Regression gate: once scripts/eval/baseline.json exists, a run that makes a
- * previously-ok case fail (or drops the total) exits 1 — provider/model and the
- * seed's row-count fingerprint must match the baseline's, otherwise the run is
- * not comparable and the gate is skipped (same graceful-skip contract as the
- * datasource contract tests). Renew with --update-baseline after an intended
- * change; baseline.json is a git file, so its diff is the capability history.
+ * Regression gate: a comparable run may not regress a previously-passing case
+ * or its total score. A missing or non-comparable baseline requires a perfect
+ * current run; malformed baselines fail before evaluation. Renew with
+ * --update-baseline only after a fully passing intended change.
  *
  * Cases live in scripts/eval/cases.yaml so the set itself is versioned and
  * diffable; the script stays the referee, not the fixture.
@@ -28,7 +28,16 @@
  * same graceful-skip contract as the datasource contract tests.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { createAppStore } from '../src/presentation/app/store.ts';
@@ -40,6 +49,14 @@ import type { ConnectionProfile } from '../src/domain/connection/ConnectionProfi
 import type { ConnectionService } from '../src/application/ports/ConnectionService.ts';
 import type { DataSource } from '../src/domain/datasource/DataSource.ts';
 import type { CellValue } from '../src/domain/datasource/ResultSet.ts';
+import {
+  evaluateRegressionGate,
+  isPassingVerdict,
+  parseBaseline,
+  type EvalBaseline,
+  type EvalIdentity,
+  type EvalVerdict,
+} from './eval/regressionGate.ts';
 
 const DB = 'data/sample.db';
 const EVAL_DIR = join(import.meta.dir, 'eval');
@@ -47,7 +64,7 @@ const CASES_FILE = join(EVAL_DIR, 'cases.yaml');
 const BASELINE_FILE = join(EVAL_DIR, 'baseline.json');
 const updateBaseline = process.argv.includes('--update-baseline');
 
-interface Case {
+interface CaseBase {
   readonly id: string;
   /** The SQL construct this case exists to exercise — one new demand per case,
    *  so a failure localises instead of implicating everything at once. */
@@ -55,26 +72,67 @@ interface Case {
   /** Structural complexity, in the sense Spider-style benchmarks use it: how
    *  many clause kinds the answer must combine. */
   readonly level: 'easy' | 'medium' | 'hard';
-  readonly nl: string;
   readonly expected: string;
-  /** Substrings the generated write must contain; presence-checked, never run. */
-  readonly writeShape?: readonly string[];
+  /** A write runs on an isolated fixture copy, must affect the declared number
+   *  of rows, and must change this scalar by `delta`. */
+  readonly writeAssertion?: {
+    readonly query: string;
+    readonly delta: number;
+    readonly affected: number;
+  };
 }
+
+type Case = CaseBase & (
+  | { readonly kind: 'generate'; readonly nl: string }
+  | { readonly kind: 'repair'; readonly statement: string }
+);
 
 interface CaseSet {
   readonly version: number;
   readonly cases: readonly Case[];
 }
 
+const isCase = (value: unknown): value is Case => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const c = value as Record<string, unknown>;
+  const assertion = c.writeAssertion;
+  const validAssertion = assertion === undefined || (
+    typeof assertion === 'object'
+    && assertion !== null
+    && !Array.isArray(assertion)
+    && typeof (assertion as Record<string, unknown>).query === 'string'
+    && typeof (assertion as Record<string, unknown>).delta === 'number'
+    && typeof (assertion as Record<string, unknown>).affected === 'number'
+  );
+  return typeof c.id === 'string'
+    && typeof c.probes === 'string'
+    && (c.level === 'easy' || c.level === 'medium' || c.level === 'hard')
+    && typeof c.expected === 'string'
+    && validAssertion
+    && (
+      (c.kind === 'generate' && typeof c.nl === 'string')
+      || (c.kind === 'repair' && typeof c.statement === 'string')
+    );
+};
+
 const readCases = (): CaseSet => {
   const raw = parse(readFileSync(CASES_FILE, 'utf8')) as {
     version?: unknown;
-    cases?: readonly Case[];
+    cases?: readonly unknown[];
   };
-  if (typeof raw.version !== 'number' || !Array.isArray(raw.cases)) {
+  if (typeof raw.version !== 'number' || !Array.isArray(raw.cases) || raw.cases.length === 0) {
     throw new Error(`${CASES_FILE} is malformed — expected { version, cases }`);
   }
-  return { version: raw.version, cases: raw.cases };
+  const ids = new Set<string>();
+  const cases: Case[] = [];
+  for (const value of raw.cases) {
+    if (!isCase(value) || ids.has(value.id)) {
+      throw new Error(`${CASES_FILE} has an invalid or duplicate case`);
+    }
+    ids.add(value.id);
+    cases.push(value);
+  }
+  return { version: raw.version, cases };
 };
 
 /**
@@ -123,8 +181,8 @@ const profile: ConnectionProfile = {
 };
 const created = await createDataSource(profile);
 if (!created.ok) {
-  console.log(`⚠ cannot open ${DB}: ${created.error.message}`);
-  process.exit(0);
+  console.error(`✗ cannot open ${DB}: ${created.error.message}`);
+  process.exit(1);
 }
 const source: DataSource = created.value;
 await source.connect();
@@ -139,11 +197,17 @@ const store = createAppStore({ connectionService: service, generator, initial: p
 await store.getState().init();
 store.getState().focusPane('editor'); // lazily builds the schema catalog
 for (let i = 0; i < 200 && !store.getState().catalog; i++) await new Promise((r) => setTimeout(r, 25));
+if (!store.getState().catalog) {
+  console.error('✗ schema catalog did not become available');
+  await source.disconnect();
+  process.exit(1);
+}
 
 const queryable = asQueryable(source);
 if (!queryable) {
-  console.log('⚠ seeded source is not queryable — skipping');
-  process.exit(0);
+  console.error('✗ seeded source is not queryable');
+  await source.disconnect();
+  process.exit(1);
 }
 
 // ── scoring ──────────────────────────────────────────────────────────────────
@@ -159,9 +223,7 @@ const norm = (rows: readonly (readonly CellValue[])[]): string =>
     ),
   );
 
-type Verdict = 'ok' | 'extra-cols' | 'wrong-rows' | 'exec-error' | 'wrong-shape' | 'gen-error';
-
-const judgeRead = async (expected: string, got: string): Promise<[Verdict, string]> => {
+const judgeRead = async (expected: string, got: string): Promise<[EvalVerdict, string]> => {
   if (!/^\s*(select|with)\b/i.test(got)) return ['wrong-shape', 'not a read query'];
   try {
     const [want, have] = await Promise.all([rowsOf(expected), rowsOf(got)]);
@@ -186,52 +248,106 @@ const judgeRead = async (expected: string, got: string): Promise<[Verdict, strin
   }
 };
 
-const judgeWrite = (shape: readonly string[], got: string): [Verdict, string] => {
-  const low = got.toLowerCase();
-  const missing = shape.filter((s) => !low.includes(s.toLowerCase()));
-  return missing.length === 0 ? ['ok', ''] : ['wrong-shape', `missing ${missing.join(', ')}`];
+const judgeWrite = async (
+  assertion: NonNullable<Case['writeAssertion']>,
+  got: string,
+): Promise<[EvalVerdict, string]> => {
+  const workDir = mkdtempSync(join(tmpdir(), 'lazysql-eval-'));
+  const fixture = join(workDir, 'sample.db');
+  copyFileSync(DB, fixture);
+  const isolatedProfile: ConnectionProfile = {
+    id: 'eval-write',
+    name: 'eval-write',
+    driver: 'sqlite',
+    options: { file: fixture },
+  };
+  const isolated = await createDataSource(isolatedProfile);
+  if (!isolated.ok) {
+    rmSync(workDir, { recursive: true, force: true });
+    return ['workflow-error', isolated.error.message.slice(0, 90)];
+  }
+
+  const isolatedSource = isolated.value;
+  try {
+    await isolatedSource.connect();
+    const isolatedQueryable = asQueryable(isolatedSource);
+    if (!isolatedQueryable) return ['workflow-error', 'isolated fixture is not queryable'];
+    const scalar = async (): Promise<number> => {
+      const value = (await isolatedQueryable.execute(query(assertion.query))).rows[0]?.[0];
+      if (typeof value === 'number') return value;
+      if (typeof value === 'bigint') return Number(value);
+      throw new Error('write assertion must return one numeric cell');
+    };
+    const before = await scalar();
+    const execution = await isolatedQueryable.execute(query(got));
+    if (execution.affected !== assertion.affected) {
+      return [
+        'wrong-rows',
+        `affected ${execution.affected ?? 'unknown'} rows, expected ${assertion.affected}`,
+      ];
+    }
+    const after = await scalar();
+    const delta = after - before;
+    return delta === assertion.delta
+      ? ['ok', '']
+      : ['wrong-rows', `postcondition delta ${delta}, expected ${assertion.delta}`];
+  } catch (error) {
+    return ['exec-error', (error as Error).message.slice(0, 90)];
+  } finally {
+    try {
+      await isolatedSource.disconnect();
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }
 };
 
 // ── seed fingerprint ──────────────────────────────────────────────────────────
-// The row counts the cases assume. The baseline is per-case over a specific
-// fixture, so a fixture that changed (even if the schema didn't) invalidates it:
-// a question that used to be "which is the max" can tie under new data, and
-// judging either answer right or wrong without saying why is noise. Content is
-// compared rather than a seed-script version constant, so a change that forgets
-// to bump the constant still cannot silently adopt the old verdicts.
+// SQLite file bytes contain storage metadata and are not reproducible across
+// identical reseeds. Hash the ordered schema + every judged row instead: unlike
+// row counts this catches value-only changes, while identical fixtures agree.
 const fingerprint = async (): Promise<string> => {
-  const counts: string[] = [];
-  for (const t of ['users', 'orders', 'couriers', 'shipments', 'transfers']) {
-    const rows = await rowsOf(`SELECT count(*) AS n FROM ${t}`);
-    counts.push(String(rows[0]?.[0] ?? '?'));
+  const statements: readonly [string, string][] = [
+    [
+      'schema',
+      `SELECT type, name, tbl_name, sql FROM sqlite_master
+       WHERE type IN ('table', 'index', 'view', 'trigger')
+         AND name NOT LIKE 'sqlite_%'
+       ORDER BY type, name`,
+    ],
+    ['users', 'SELECT * FROM users ORDER BY id'],
+    ['orders', 'SELECT * FROM orders ORDER BY id'],
+    ['couriers', 'SELECT * FROM couriers ORDER BY id'],
+    ['shipments', 'SELECT * FROM shipments ORDER BY id'],
+    ['transfers', 'SELECT * FROM transfers ORDER BY id'],
+  ];
+  const hash = createHash('sha256');
+  const cell = (value: CellValue): string => {
+    if (value === null) return 'null';
+    if (value instanceof Uint8Array) return `bytes:${Buffer.from(value).toString('hex')}`;
+    return `${typeof value}:${String(value)}`;
+  };
+  for (const [name, statement] of statements) {
+    const result = await queryable.execute(query(statement));
+    hash.update(JSON.stringify({
+      name,
+      columns: result.columns.map((column) => column.name),
+      rows: result.rows.map((row) => row.map(cell)),
+    }));
   }
-  return counts.join('/');
+  return hash.digest('hex');
 };
 
 const fingerprintOf = await fingerprint();
 
 // ── baseline: the recorded known-good run, if any ────────────────────────────
-interface Baseline {
-  readonly casesVersion: number;
-  readonly fingerprint: string;
-  readonly provider: string;
-  readonly model: string;
-  readonly passed: number;
-  readonly total: number;
-  /** Verdicts per case id at record time. */
-  readonly verdicts: Record<string, Verdict>;
-}
-const readBaseline = (): Baseline | null => {
+const readBaseline = (): EvalBaseline | null => {
   if (!existsSync(BASELINE_FILE)) return null;
-  try {
-    return JSON.parse(readFileSync(BASELINE_FILE, 'utf8')) as Baseline;
-  } catch {
-    console.log(`⚠ ${BASELINE_FILE} unreadable — starting fresh (no gate)`);
-    return null;
-  }
+  return parseBaseline(readFileSync(BASELINE_FILE, 'utf8'));
 };
 const provider = (generator as { provider?: string }).provider ?? '?';
 const model = (generator as { model?: string }).model ?? '?';
+const identity: EvalIdentity = { casesVersion, fingerprint: fingerprintOf, provider, model };
 const baseline = readBaseline();
 
 // ── the golden set is verified before it is trusted ──────────────────────────
@@ -240,7 +356,7 @@ const baseline = readBaseline();
 // drifted. Either way the scores below would be meaningless, so fail loudly.
 const badGold: string[] = [];
 for (const c of cases) {
-  if (c.writeShape) continue;
+  if (c.writeAssertion) continue;
   try {
     if ((await rowsOf(c.expected)).length === 0) badGold.push(`${c.id}: gold returns no rows`);
   } catch (e) {
@@ -255,92 +371,75 @@ if (badGold.length > 0) {
 }
 
 // ── run ──────────────────────────────────────────────────────────────────────
-const results: { id: string; verdict: Verdict; detail: string; sql: string }[] = [];
+const results: { id: string; verdict: EvalVerdict; detail: string; sql: string }[] = [];
 for (const c of cases) {
-  store.setState({ queryText: '', nlExplanation: null });
-  await store.getState().generateFromNl(c.nl);
-  const got = store.getState().queryText.trim();
-  if (got === '') {
-    results.push({ id: c.id, verdict: 'gen-error', detail: store.getState().queryError ?? 'empty', sql: '' });
+  store.getState().setQuery('');
+  if (c.kind === 'generate') {
+    await store.getState().generateFromNl(c.nl);
+  } else {
+    store.getState().setQuery(c.statement);
+    await store.getState().executeQuery();
+    if (!store.getState().queryFailure) {
+      results.push({
+        id: c.id,
+        verdict: 'workflow-error',
+        detail: 'repair fixture statement did not fail',
+        sql: c.statement,
+      });
+      process.stdout.write('!');
+      continue;
+    }
+    await store.getState().repairFailedQuery();
+  }
+  const state = store.getState();
+  const got = state.queryText.trim();
+  if (got === '' || (c.kind === 'repair' && state.queryFailure !== null)) {
+    results.push({
+      id: c.id,
+      verdict: 'gen-error',
+      detail: state.assistantError ?? 'provider returned no SQL draft',
+      sql: got.replace(/\s+/g, ' '),
+    });
     process.stdout.write('!');
     continue;
   }
-  const [verdict, detail] = c.writeShape
-    ? judgeWrite(c.writeShape, got)
+  const [verdict, detail] = c.writeAssertion
+    ? await judgeWrite(c.writeAssertion, got)
     : await judgeRead(c.expected, got);
   results.push({ id: c.id, verdict, detail, sql: got.replace(/\s+/g, ' ') });
-  process.stdout.write(verdict === 'ok' || verdict === 'extra-cols' ? '.' : 'x');
+  process.stdout.write(isPassingVerdict(verdict) ? '.' : 'x');
 }
 
-const OK: readonly Verdict[] = ['ok', 'extra-cols'];
-const passed = results.filter((r) => OK.includes(r.verdict)).length;
+const passed = results.filter((r) => isPassingVerdict(r.verdict)).length;
 console.log(
   `\n\nexecution accuracy: ${passed}/${cases.length}  (provider: ${provider} · model: ${model} · fingerprint: ${fingerprintOf})\n`,
 );
 for (const r of results) {
-  console.log(`  ${OK.includes(r.verdict) ? '✓' : '✗'} ${r.id.padEnd(20)} ${r.verdict}${r.detail ? ` — ${r.detail}` : ''}`);
-  if (!OK.includes(r.verdict)) console.log(`      ${r.sql.slice(0, 160)}`);
+  console.log(`  ${isPassingVerdict(r.verdict) ? '✓' : '✗'} ${r.id.padEnd(20)} ${r.verdict}${r.detail ? ` — ${r.detail}` : ''}`);
+  if (!isPassingVerdict(r.verdict)) console.log(`      ${r.sql.slice(0, 160)}`);
 }
 
-const byId = new Map(results.map((r) => [r.id, r.verdict]));
-const fail = (): never => process.exit(1);
-
-// ── gate: a previously-ok case regressing is a failure, not a score dip ──────
-// Comparability is structural: same cases, same fixture, same provider/model.
-// Anything else means the run is a different experiment, and comparing verdicts
-// would be noise — skip the gate the way unreachable suites skip themselves.
-const gate = (): boolean => {
-  if (!baseline) {
-    console.log('\nno baseline yet — record one with `bun run eval --update-baseline`');
-    return true;
-  }
-  if (
-    baseline.casesVersion !== casesVersion ||
-    baseline.fingerprint !== fingerprintOf ||
-    baseline.provider !== provider ||
-    baseline.model !== model
-  ) {
-    console.log(
-      `\n⚠ baseline (v${baseline.casesVersion} · ${baseline.provider}/${baseline.model} · ${baseline.fingerprint}) ` +
-        `does not match this run — gate skipped; renew with --update-baseline`,
-    );
-    return true;
-  }
-  const regressed = results.filter((r) => {
-    const was = baseline.verdicts[r.id];
-    return was !== undefined && OK.includes(was) && !OK.includes(r.verdict);
-  });
-  const overallDown = passed < baseline.passed;
-  if (regressed.length === 0 && !overallDown) {
-    console.log(`\nbaseline held (${passed}/${cases.length}) — no regression`);
-    return true;
-  }
-  if (regressed.length > 0) {
-    console.log('\n✗ regression vs baseline (was ok, now fails):');
-    for (const r of regressed) console.log(`   ${r.id} — ${r.verdict}${r.detail ? ` (${r.detail})` : ''}`);
-  }
-  if (overallDown) {
-    console.log(`\n✗ overall score dropped: baseline ${baseline.passed}/${baseline.total}, now ${passed}/${cases.length}`);
-  }
-  console.log('  (renew the baseline only for an INTENDED change: `bun run eval --update-baseline`)');
-  return false;
-};
-
 if (updateBaseline) {
-  const next: Baseline = {
-    casesVersion,
-    fingerprint: fingerprintOf,
-    provider,
-    model,
+  if (passed !== cases.length) {
+    console.error('\n✗ refusing to replace the baseline with a failing run');
+    await source.disconnect();
+    process.exit(1);
+  }
+  const next: EvalBaseline = {
+    ...identity,
     passed,
     total: cases.length,
-    verdicts: Object.fromEntries(byId),
+    verdicts: Object.fromEntries(results.map((result) => [result.id, result.verdict])),
   };
   writeFileSync(BASELINE_FILE, JSON.stringify(next, null, 2) + '\n');
   console.log(`\nbaseline recorded → ${BASELINE_FILE}`);
   await source.disconnect();
-  process.exit(passed === cases.length ? 0 : 1);
+  process.exit(0);
 }
 
+const decision = evaluateRegressionGate(results, identity, baseline);
+for (const message of decision.messages) {
+  console.log(`\n${decision.ok ? '✓' : '✗'} ${message}`);
+}
 await source.disconnect();
-if (!gate()) fail();
+if (!decision.ok) process.exit(1);

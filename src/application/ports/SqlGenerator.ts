@@ -74,8 +74,27 @@ export interface SchemaContext {
   };
 }
 
-export interface GenerateInput {
-  readonly nl: string;
+export type SqlDraftTask =
+  | {
+      readonly kind: 'generate';
+      readonly prompt: string;
+      /** The table the user is viewing, qualified when a namespace is known.
+       *  A relevance hint only; the request may name another table. */
+      readonly focus?: string;
+    }
+  | {
+      readonly kind: 'repair';
+      /** The exact statement rejected by the database. */
+      readonly statement: string;
+      /** The database's diagnostic text, forwarded only after explicit consent. */
+      readonly databaseError: string;
+    };
+
+/** One provider request for a reviewed SQL draft. `task` is a discriminated
+ *  union so generation intent can never be silently paired with an unrelated
+ *  failed statement. */
+export interface SqlDraftInput {
+  readonly task: SqlDraftTask;
   readonly schema: SchemaContext;
   /** Human-readable dialect label, e.g. "PostgreSQL". */
   readonly dialect: string;
@@ -86,22 +105,6 @@ export interface GenerateInput {
    * turn a mediocre answer into no answer at all.
    */
   readonly canRequestTables?: boolean;
-  /**
-   * The table the user is currently viewing, qualified when a namespace is
-   * known (e.g. "public.orders"). A hint, not a constraint: the model should
-   * favour it when the request is ambiguous about which table, but may use any
-   * table in `schema`. Absent when the user isn't on a table.
-   */
-  readonly focus?: string;
-  /**
-   * A statement that failed to run, and the database's error verbatim. The
-   * model rewrites the statement so it keeps its intent and satisfies the
-   * error — a repair, not a fresh generation. The error may contain data
-   * values, so the caller only sets this after the user asked for a repair.
-   * When set, the follow-up tool is disabled: a concrete statement in hand
-   * takes precedence over asking for tables, which is a generation-path tool.
-   */
-  readonly fix?: { readonly sql: string; readonly error: string };
 }
 
 export interface GeneratedSql {
@@ -110,8 +113,8 @@ export interface GeneratedSql {
 }
 
 /**
- * The generator declining to guess: the request needs tables it was not shown,
- * and it names them. Only ever returned when `GenerateInput.canRequestTables`
+ * The generator declining to guess: the task needs tables it was not shown,
+ * and it names them. Only ever returned when `SqlDraftInput.canRequestTables`
  * said the caller can answer.
  *
  * This exists because the schema context is a bet on relevance. When the bet
@@ -123,14 +126,14 @@ export interface TableRequest {
   readonly needTables: readonly string[];
 }
 
-export type GenerateOutcome = GeneratedSql | TableRequest;
+export type SqlDraftOutcome = GeneratedSql | TableRequest;
 
-export const isTableRequest = (o: GenerateOutcome): o is TableRequest =>
+export const isTableRequest = (o: SqlDraftOutcome): o is TableRequest =>
   'needTables' in o;
 
 export interface SqlGenerator {
   /** Generate one reviewed SQL draft, or — when the input allows it — ask for
    *  tables it was not shown. `signal` cancels the provider request;
    *  implementations must not turn cancellation into a successful result. */
-  generate(input: GenerateInput, signal?: AbortSignal): Promise<GenerateOutcome>;
+  generate(input: SqlDraftInput, signal?: AbortSignal): Promise<SqlDraftOutcome>;
 }

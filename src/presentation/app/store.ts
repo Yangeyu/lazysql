@@ -102,6 +102,13 @@ export interface ConnProbe {
   readonly message: string;
 }
 
+/** One database-rejected editor statement. This immutable pair is the sole
+ *  input to an explicit AI repair; display errors never participate in it. */
+export interface QueryFailure {
+  readonly statement: string;
+  readonly databaseError: string;
+}
+
 /** Draft state for the new-connection form (mode === 'connform'). */
 export interface ConnForm {
   driver: DriverId;
@@ -325,10 +332,10 @@ export interface AppState {
   /** JavaScript string index (UTF-16 code units) into `queryText`, mirrored from
    *  the widget — drives completion context and programmatic cursor placement. */
   editorCaret: number;
-  queryError: string | null;
-  /** The statement whose failure produced `queryError` — the repair (`^F`) target,
-   *  kept apart from the editor draft so a later edit cannot change what failed. */
-  failedSql: string | null;
+  /** Provider/configuration feedback for the editor. Database failures live in
+   *  `queryFailure`, where their statement and diagnostic cannot drift apart. */
+  assistantError: string | null;
+  queryFailure: QueryFailure | null;
   queryElapsedMs: number | null;
   history: string[];
   historyIndex: number | null;
@@ -342,8 +349,8 @@ export interface AppState {
   nlAvailable: boolean;
   /** Submitted prompts for the active connection, memory-only and bounded. */
   nlHistory: string[];
-  nlExplanation: string | null;
-  nlKind: StatementKind | null;
+  assistantExplanation: string | null;
+  assistantKind: StatementKind | null;
 
   init: () => Promise<void>;
   toggleHelp: () => void;
@@ -521,13 +528,12 @@ export interface AppState {
   acceptCompletion: () => void;
   beginNl: () => void;
   /** Leave the Ask AI prompt or abort its in-flight provider request. */
-  cancelNl: () => void;
+  cancelAssistant: () => void;
   /** Generate SQL from the natural-language prompt typed in the native input. */
   generateFromNl: (prompt: string) => Promise<void>;
-  /** Ask AI to rewrite the failed statement (`failedSql`) against its error —
-   *  the statement + the database error are sent to the provider, and the
-   *  rewritten draft lands in the editor for review, never auto-executed. */
-  repairFromError: () => Promise<void>;
+  /** Ask AI to rewrite `queryFailure`; the draft lands in the editor for review
+   *  and is never executed by this action. */
+  repairFailedQuery: () => Promise<void>;
 }
 
 export type AppStore = StoreApi<AppState>;
@@ -695,11 +701,16 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         structureScroll: 0,
         cellView: null,
         queryText: '',
-        queryError: null,
-        failedSql: null,
+        editorCaret: 0,
+        assistantError: null,
+        assistantExplanation: null,
+        assistantKind: null,
+        queryFailure: null,
+        queryElapsedMs: null,
         history: [],
         historyIndex: null,
         catalog: null,
+        completions: [],
         nlHistory: [],
       });
       // Restore this connection's persisted history (best-effort, async); guard
@@ -765,8 +776,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
       queryText: '',
       editorCaret: 0,
-      queryError: null,
-      failedSql: null,
+      assistantError: null,
+      queryFailure: null,
       queryElapsedMs: null,
       history: [],
       historyIndex: null,
@@ -776,8 +787,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
       nlAvailable: false,
       nlHistory: [],
-      nlExplanation: null,
-      nlKind: null,
+      assistantExplanation: null,
+      assistantKind: null,
 
       init: async () => {
         const saved = await connectionService.list();
@@ -824,7 +835,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       },
 
       connectProfile: async (profile) => {
-        get().cancelNl();
+        get().cancelAssistant();
         set({ status: 'connecting', error: null });
         const r = await connectionService.open(profile);
         if (!r.ok) {
@@ -838,7 +849,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       },
 
       disconnect: () => {
-        get().cancelNl();
+        get().cancelAssistant();
         if (active) void active.disconnect();
         active = null;
         set({
@@ -847,6 +858,17 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           queryable: false,
           nlAvailable: false,
           nlHistory: [],
+          queryText: '',
+          editorCaret: 0,
+          assistantError: null,
+          assistantExplanation: null,
+          assistantKind: null,
+          queryFailure: null,
+          queryElapsedMs: null,
+          history: [],
+          historyIndex: null,
+          catalog: null,
+          completions: [],
           mode: 'normal',
           notice: null,
           objects: [],

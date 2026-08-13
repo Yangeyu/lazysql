@@ -35,15 +35,17 @@ test('deriveContext falls back to plain pane focus', () => {
 });
 
 test('footerHints and helpGroups read the same registry for a context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   expect(footerHints('grid', flags)).toContain('sort');
   expect(footerHints('grid', flags)).toContain('export'); // X export the view (ADR 0012)
   expect(footerHints('sidebar', flags)).toContain('export'); // X export the selected table
   expect(helpGroups('grid', flags)[0]?.title).toBe('Data grid');
+  expect(footerHints('grid', flags)).not.toContain('^F fix');
+  expect(footerHints('grid', { ...flags, repairAvailable: true })).toContain('^F fix');
 });
 
 test('footerHints curates to the primary actions; the ? panel keeps the full list', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   // Movement (hint 'row') is muscle memory — omitted from the curated footer…
   expect(footerHints('grid', flags)).not.toContain('row');
   // …but the `?` overlay still lists it, deduped (up AND k → one 'row' entry).
@@ -57,7 +59,7 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
 });
 
 test('footerHints pins q quit · ? help at the end of a nav context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   const bar = footerHints('sidebar', flags);
   expect(bar).toContain('quit');
   expect(bar).toContain('help');
@@ -69,7 +71,7 @@ test('footerHints pins q quit · ? help at the end of a nav context', () => {
 });
 
 test('footerHints leads with the action that reopens dismissed error details', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: true, filterReturnAvailable: false, fixAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: true, filterReturnAvailable: false, repairAvailable: false };
   expect(footerHints('grid', flags).startsWith('! details')).toBe(true);
   expect(helpGroups('grid', flags)[1]?.bindings.some((b) => b.hint === 'details')).toBe(true);
 });
@@ -93,6 +95,7 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     mainTab: 'data',
     completions: [],
     queryText: '',
+    queryFailure: null,
     gridDown: mock(() => {}),
     scrollStructure: mock(() => {}),
     toggleMainTab: mock(() => {}),
@@ -152,7 +155,7 @@ test('dispatchKey: 0/$ jump the column cursor to the first / last column', () =>
 test('the column-ends jump carries its own hint, so the ? overlay lists it', () => {
   // `shown()` dedupes by hint: reusing the 'col' of ←/→ h/l would silently drop
   // this row from the footer and the overlay while the key still fired.
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, fixAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   const gridGroup = helpGroups('grid', flags)[0];
   expect(gridGroup?.bindings.filter((b) => b.hint === 'col ends').length).toBe(1);
 });
@@ -359,9 +362,26 @@ test('dispatchKey: esc cancels a running export (exporting context)', () => {
 });
 
 test('dispatchKey: esc cancels an in-flight AI generation', () => {
-  const cancelNl = mock(() => {});
-  dispatchKey(stub({ mode: 'generating', cancelNl } as Partial<AppState>), key({ name: 'escape' }), env());
-  expect(cancelNl).toHaveBeenCalledTimes(1);
+  const cancelAssistant = mock(() => {});
+  dispatchKey(stub({ mode: 'generating', cancelAssistant } as Partial<AppState>), key({ name: 'escape' }), env());
+  expect(cancelAssistant).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: ^F repairs only an intact database failure', () => {
+  const repairFailedQuery = mock(() => Promise.resolve());
+  const editor = stub({
+    focus: 'editor',
+    repairFailedQuery,
+    queryFailure: {
+      statement: 'SELECT totl FROM orders',
+      databaseError: 'no such column: totl',
+    },
+  } as Partial<AppState>);
+
+  dispatchKey(editor, key({ name: 'f', ctrl: true }), env());
+  dispatchKey(stub({ focus: 'editor', repairFailedQuery } as Partial<AppState>), key({ name: 'f', ctrl: true }), env());
+
+  expect(repairFailedQuery).toHaveBeenCalledTimes(1);
 });
 
 test('dispatchKey: g/G jump the tree to its first / last row', () => {

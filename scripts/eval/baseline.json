@@ -1,10 +1,10 @@
 {
-  "casesVersion": 1,
-  "fingerprint": "120/300/4/200/15",
+  "casesVersion": 3,
+  "fingerprint": "d461f4f8e992541fae4fc541df420c38842acc3d3e86d8007bc13d6d5102931d",
   "provider": "alibaba",
   "model": "qwen3.7-plus",
-  "passed": 15,
-  "total": 15,
+  "passed": 16,
+  "total": 16,
   "verdicts": {
     "filter-equality": "ok",
     "paid-orders": "ok",
@@ -20,6 +20,7 @@
     "two-keys-one-table": "ok",
     "two-hop-by-name": "ok",
     "insert-order": "ok",
-    "insert-by-name": "ok"
+    "insert-by-name": "ok",
+    "repair-column-name": "ok"
   }
 }

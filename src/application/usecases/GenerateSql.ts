@@ -14,7 +14,7 @@
 
 import type {
   SqlGenerator,
-  GenerateInput,
+  SqlDraftInput,
   SchemaContext,
 } from '../ports/SqlGenerator.ts';
 import { isTableRequest } from '../ports/SqlGenerator.ts';
@@ -46,9 +46,9 @@ export interface GenerateOptions {
 /** Merge the resolved tables in, dropping any already present, and re-state what
  *  is still missing so the second attempt is not told the gap has closed. */
 const withTables = (
-  input: GenerateInput,
+  input: SqlDraftInput,
   extra: SchemaContext['tables'],
-): GenerateInput => {
+): SqlDraftInput => {
   const present = new Set(input.schema.tables.map((t) => t.name));
   const added = extra.filter((t) => !present.has(t.name));
   const omitted = input.schema.omitted;
@@ -76,18 +76,13 @@ const withTables = (
 
 export const generateSql = async (
   generator: SqlGenerator,
-  input: GenerateInput,
+  input: SqlDraftInput,
   options: GenerateOptions = {},
 ): Promise<Result<GeneratedQuery, Error>> => {
   const { signal, lookup } = options;
-  // A repair has a concrete statement in hand — asking for more tables cannot
-  // serve it, so the follow-up is off for `fix` inputs even when a lookup is
-  // offered (the offer is meaningless there, and a generator that asks anyway
-  // would stall a repair the user is already waiting on).
-  const canAsk = lookup !== undefined && input.fix === undefined;
   try {
     const first = await generator.generate(
-      { ...input, canRequestTables: canAsk },
+      { ...input, canRequestTables: lookup !== undefined },
       signal,
     );
     const out = isTableRequest(first)

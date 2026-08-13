@@ -21,8 +21,8 @@ import {
   helpGroups,
   footerHints,
   deriveContext,
+  deriveKeyFlags,
   dispatchKey,
-  type KeyFlags,
 } from '../keymap/keymap.ts';
 import { errorDialogShowing } from './appError.ts';
 import { SIDEBAR_MIN, computeLayout } from './layout.ts';
@@ -76,9 +76,7 @@ export const App = ({ clipboard }: AppProps) => {
   const gridCol = useApp((s) => s.gridCol);
   const sort = useApp((s) => s.sort);
   const filter = useApp((s) => s.filter);
-  const filterReturnAvailable = useApp(
-    (s) => s.surface === 'browse' && s.filterReturnPoint !== null,
-  );
+  const filterReturnPoint = useApp((s) => s.filterReturnPoint);
   const mode = useApp((s) => s.mode);
   const treeFilter = useApp((s) => s.treeFilter);
   const connForm = useApp((s) => s.connForm);
@@ -95,8 +93,8 @@ export const App = ({ clipboard }: AppProps) => {
   const queryText = useApp((s) => s.queryText);
   const editorCaret = useApp((s) => s.editorCaret);
   const statement = useApp((s) => s.statement);
-  const queryError = useApp((s) => s.queryError);
-  const failedSql = useApp((s) => s.failedSql);
+  const assistantError = useApp((s) => s.assistantError);
+  const queryFailure = useApp((s) => s.queryFailure);
   const queryElapsedMs = useApp((s) => s.queryElapsedMs);
   const completions = useApp((s) => s.completions);
   const completionsOn = useApp((s) => s.completionsOn);
@@ -104,8 +102,8 @@ export const App = ({ clipboard }: AppProps) => {
   const nlHistory = useApp((s) => s.nlHistory);
   const asking = mode === 'nl';
   const generating = mode === 'generating';
-  const nlExplanation = useApp((s) => s.nlExplanation);
-  const nlKind = useApp((s) => s.nlKind);
+  const assistantExplanation = useApp((s) => s.assistantExplanation);
+  const assistantKind = useApp((s) => s.assistantKind);
 
   useEffect(() => {
     void store.getState().init();
@@ -164,13 +162,14 @@ export const App = ({ clipboard }: AppProps) => {
     [profiles, activeId, objects, rootExpanded, expandedCats, expandedSchemas, treeFilter, activeProfile],
   );
 
-  const flags: KeyFlags = {
+  const flags = deriveKeyFlags({
     queryable,
     nlAvailable,
-    errorAvailable: error !== null,
-    filterReturnAvailable,
-    fixAvailable: nlAvailable && failedSql !== null && queryError !== null,
-  };
+    error,
+    surface,
+    filterReturnPoint,
+    queryFailure,
+  });
   const context = deriveContext({ cellView, mode, focus, surface, mainTab });
 
   const rowsInPage = result?.rows.length ?? 0;
@@ -224,9 +223,9 @@ export const App = ({ clipboard }: AppProps) => {
             onQuerySubmit={() => void store.getState().executeQuery()}
             completions={completions}
             generating={generating}
-            nlExplanation={nlExplanation}
-            nlKind={nlKind}
-            error={queryError}
+            assistantExplanation={assistantExplanation}
+            assistantKind={assistantKind}
+            error={assistantError ?? queryFailure?.databaseError ?? null}
             height={editorRows}
             innerWidth={viewportCols}
             onPaneClick={() => store.getState().focusPane('editor')}

@@ -43,9 +43,29 @@ export interface KeyFlags {
   readonly errorAvailable: boolean;
   /** A committed grid filter has a one-level browse/cell return point. */
   readonly filterReturnAvailable: boolean;
-  /** A failed statement + its error are present, so `^F` can ask AI to repair. */
-  readonly fixAvailable: boolean;
+  /** A database-rejected statement is present, so `^F` can ask AI to repair. */
+  readonly repairAvailable: boolean;
 }
+
+export type KeyFlagInput = Pick<
+  AppState,
+  | 'queryable'
+  | 'nlAvailable'
+  | 'error'
+  | 'surface'
+  | 'filterReturnPoint'
+  | 'queryFailure'
+>;
+
+/** Project store state into the capability gates shared by rendering and input
+ *  dispatch, so advertised commands and executable commands cannot diverge. */
+export const deriveKeyFlags = (s: KeyFlagInput): KeyFlags => ({
+  queryable: s.queryable,
+  nlAvailable: s.nlAvailable,
+  errorAvailable: s.error !== null,
+  filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
+  repairAvailable: s.nlAvailable && s.queryFailure !== null,
+});
 
 /** The effects a binding may need that the store doesn't own: leaving the
  *  renderer, and writing to the system clipboard (an out-of-store side effect,
@@ -143,13 +163,23 @@ const ERROR_DETAILS: KeyBinding = {
   run: (s) => s.setErrorDetails(true),
 };
 
+const REPAIR_FAILED_QUERY: KeyBinding = {
+  keys: '^F',
+  hint: 'fix',
+  desc: 'Ask AI to rewrite the failed SQL (sends it with the database error)',
+  match: ['^f'],
+  enabled: (f) => f.repairAvailable,
+  primary: true,
+  run: (s) => void s.repairFailedQuery(),
+};
+
 const GLOBAL: readonly KeyBinding[] = [
   ERROR_DETAILS,
   { keys: '`', hint: 'conn', desc: 'Switch connection (back to picker)', match: ['`'], run: (s) => s.disconnect() },
   { keys: ':', hint: 'sql', desc: 'Open the SQL query editor', match: [':'], enabled: (f) => f.queryable, primary: true, run: (s) => s.focusPane('editor') },
   { keys: '^O', hint: 'sql pane', desc: 'Expand / collapse the SQL editor (collapsed: a one-line echo of the current SQL)', match: ['^o'], enabled: (f) => f.queryable, run: (s) => s.toggleEditorExpanded() },
   { keys: '^G', hint: 'ask AI', desc: 'Ask in natural language (opens the SQL editor)', match: ['^g'], enabled: (f) => f.queryable && f.nlAvailable, run: (s) => s.beginNl() },
-  { keys: '^F', hint: 'fix', desc: 'Ask AI to rewrite the failed SQL (sends it with the database error)', match: ['^f'], enabled: (f) => f.fixAvailable, run: (s) => void s.repairFromError() },
+  REPAIR_FAILED_QUERY,
   { keys: 'tab', hint: 'pane', desc: 'Toggle focus: tree ↔ results', match: ['tab'], run: (s) => s.cycleFocus() },
   // Direct pane jumps (vim-style). ^H needs the kitty keyboard protocol — legacy
   // terminals send it as backspace; degrades silently there (ADR 0007).
@@ -252,7 +282,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '^P/^N', hint: 'history', desc: 'Previous / next history entry', match: ['^n'], run: (s) => s.historyNext() },
       { keys: '^T', hint: 'compl', desc: 'Toggle schema completion on/off', match: ['^t'], run: (s) => s.toggleCompletions() },
       { keys: '^G', hint: 'ask AI', desc: 'Generate SQL from natural language', match: ['^g'], enabled: (f) => f.nlAvailable, run: (s) => s.beginNl() },
-{ keys: '^F', hint: 'fix', desc: 'Ask AI to rewrite the failed SQL (sends it with the database error)', match: ['^f'], enabled: (f) => f.fixAvailable, primary: true, run: (s) => void s.repairFromError() },
+      REPAIR_FAILED_QUERY,
       // ^C is intercepted ahead of the context loop (dispatchKey) — doc-only here.
       { keys: '^C', hint: 'clear', desc: 'Clear the editor draft' },
       { keys: '^O', hint: 'hide', desc: 'Collapse the editor to its one-line echo bar (draft kept)', match: ['^o'], run: (s) => s.toggleEditorExpanded() },
@@ -327,7 +357,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
   generating: {
     title: 'Ask AI — generating',
     bindings: [
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel SQL generation', match: ['escape'], run: (s) => s.cancelNl() },
+      { keys: 'esc', hint: 'cancel', desc: 'Cancel SQL generation', match: ['escape'], run: (s) => s.cancelAssistant() },
     ],
   },
   nl: {
@@ -336,7 +366,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       // Prompt history and ⏎ are owned by the native <input> — documentation-only here.
       { keys: '↑/↓', hint: 'history', desc: 'Recall previous / next submitted prompt' },
       { keys: '⏎', hint: 'generate', desc: 'Generate SQL (always reviewed before running)' },
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelNl() },
+      { keys: 'esc', hint: 'cancel', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelAssistant() },
     ],
   },
 };
@@ -467,13 +497,7 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
     else if (key.name === 'up' || ch === 'k') s.scrollHelp(-1);
     return;
   }
-  const flags: KeyFlags = {
-    queryable: s.queryable,
-    nlAvailable: s.nlAvailable,
-    errorAvailable: s.error !== null,
-    filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
-    fixAvailable: s.nlAvailable && s.failedSql !== null && s.queryError !== null,
-  };
+  const flags = deriveKeyFlags(s);
   const context = deriveContext(s);
   const group = GROUPS[context];
 

@@ -344,9 +344,9 @@ export type EditorActions = Pick<
   | 'historyNext'
   | 'acceptCompletion'
   | 'beginNl'
-  | 'cancelNl'
+  | 'cancelAssistant'
   | 'generateFromNl'
-  | 'repairFromError'
+  | 'repairFailedQuery'
 >;
 
 export interface EditorSlice {
@@ -361,6 +361,32 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   // The signal crosses the port; the controller itself never leaks into state.
   let generationAbort: AbortController | null = null;
 
+  /** Every programmatic draft replacement invalidates the prior execution
+   *  failure. Keeping this projection local makes history, completion, AI and
+   *  successful execution share that invariant without scattered cleanup. */
+  const draftReplacement = (
+    text: string,
+    caret = text.length,
+    completions: string[] = [],
+  ): Pick<
+    AppState,
+    | 'queryText'
+    | 'editorCaret'
+    | 'assistantError'
+    | 'assistantExplanation'
+    | 'assistantKind'
+    | 'queryFailure'
+    | 'completions'
+  > => ({
+    queryText: text,
+    editorCaret: caret,
+    assistantError: null,
+    assistantExplanation: null,
+    assistantKind: null,
+    queryFailure: null,
+    completions,
+  });
+
   /** Run the editor's SQL and take over the shared grid with the result. The
    *  execution proper, shared by the direct run and the guarded (confirmed)
    *  path so the two can't drift. */
@@ -368,13 +394,12 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     const active = source();
     if (!active) return;
     const { history } = get();
-    set({ loading: true, queryError: null, notice: null });
+    set({ loading: true, assistantError: null, queryFailure: null, notice: null });
     const r = await runQuery(active, text);
     if (!r.ok) {
       set({
         loading: false,
-        queryError: r.error.message,
-        failedSql: text,
+        queryFailure: { statement: text, databaseError: r.error.message },
         queryElapsedMs: null,
       });
       // A DROP refused because dependents exist can be retried with CASCADE —
@@ -416,13 +441,11 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       // The editor echoes the executed statement: clear the draft so the
       // placeholder shows `text`, the SQL that produced this result.
       statement: text,
-      queryText: '',
+      ...draftReplacement('', 0),
       result: r.value.result,
       filterReturnPoint: null,
       total: r.value.result.rows.length,
       queryElapsedMs: r.value.elapsedMs,
-      queryError: null,
-      failedSql: null,
       gridRow: 0,
       gridCol: 0,
       mainTab: 'data',
@@ -612,16 +635,10 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       // keep historyIndex so ↓ (historyNext) can still step forward. Completions
       // track the caret; suppressed while the toggle is off.
       const changed = value !== get().queryText;
-      set({
-        queryText: value,
-        editorCaret: c,
-        // A real edit drops the last run's error AND its failed statement — both
-        // described the OLD text, so keeping them would outrank (and hide) the
-        // completions this keystroke just produced, and ^F would repair a
-        // statement that is no longer in front of the user.
-        ...(changed ? { historyIndex: null, queryError: null, failedSql: null } : {}),
-        completions: get().completionsOn ? completionsFor(value, c) : [],
-      });
+      const completions = get().completionsOn ? completionsFor(value, c) : [];
+      set(changed
+        ? { ...draftReplacement(value, c, completions), historyIndex: null }
+        : { queryText: value, editorCaret: c, completions });
     },
 
     toggleCompletions: () => {
@@ -696,19 +713,19 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
           ? history.length - 1
           : Math.max(0, historyIndex - 1);
       const text = history[idx] ?? '';
-      set({ historyIndex: idx, queryText: text, editorCaret: text.length, completions: [] });
+      set({ ...draftReplacement(text), historyIndex: idx });
     },
 
     historyNext: () => {
       const { history, historyIndex } = get();
       if (historyIndex === null) return;
       if (historyIndex >= history.length - 1) {
-        set({ historyIndex: null, queryText: '', editorCaret: 0, completions: [] });
+        set({ ...draftReplacement('', 0), historyIndex: null });
         return;
       }
       const idx = historyIndex + 1;
       const text = history[idx] ?? '';
-      set({ historyIndex: idx, queryText: text, editorCaret: text.length, completions: [] });
+      set({ ...draftReplacement(text), historyIndex: idx });
     },
 
     acceptCompletion: () => {
@@ -722,16 +739,12 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const word = head.match(/[A-Za-z_][A-Za-z0-9_]*$/)?.[0] ?? '';
       const newHead = head.slice(0, head.length - word.length) + top;
       const next = newHead + tail;
-      set({
-        queryText: next,
-        editorCaret: newHead.length,
-        completions: completionsFor(next, newHead.length),
-      });
+      set(draftReplacement(next, newHead.length, completionsFor(next, newHead.length)));
     },
 
     beginNl: () => {
       if (!generator) {
-        set({ queryError: 'configure an LLM provider to enable AI (NL→SQL)' });
+        set({ assistantError: 'configure an LLM provider to enable AI (NL→SQL)' });
         return;
       }
       if (!get().catalog) void buildCatalog();
@@ -740,11 +753,11 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         focus: 'editor',
         editorExpanded: true,
         error: null,
-        queryError: null,
+        assistantError: null,
       });
     },
 
-    cancelNl: () => {
+    cancelAssistant: () => {
       const activeGeneration = generationAbort;
       generationAbort = null;
       activeGeneration?.abort();
@@ -772,7 +785,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       ).slice(-NL_HISTORY_LIMIT);
       set({
         mode: 'generating',
-        queryError: null,
+        assistantError: null,
         notice: null,
         nlHistory: nextNlHistory,
       });
@@ -793,77 +806,88 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const focus = current ? objectRefKey(current) : undefined;
       const profile = activeProfile();
       const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
-      const r = await generateSql(generator, { nl, schema, dialect, focus }, {
-        signal: controller.signal,
-        // Only offer the follow-up when something was actually held back —
-        // with the whole schema sent there is nothing to ask for, and the
-        // extra tool would only buy a chance of a needless second round trip.
-        ...(schema.omitted ? { lookup: resolveTables } : {}),
-      });
+      const r = await generateSql(
+        generator,
+        {
+          task: {
+            kind: 'generate',
+            prompt: nl,
+            ...(focus ? { focus } : {}),
+          },
+          schema,
+          dialect,
+        },
+        {
+          signal: controller.signal,
+          // Only offer the follow-up when something was actually held back —
+          // with the whole schema sent there is nothing to ask for, and the
+          // extra tool would only buy a chance of a needless second round trip.
+          ...(schema.omitted ? { lookup: resolveTables } : {}),
+        },
+      );
       // Cancellation or a replacement request revokes this run's ownership.
       // Some providers may still settle after abort; such a result is stale.
       if (generationAbort !== controller) return;
       generationAbort = null;
       if (!r.ok) {
-        set({ mode: 'normal', queryError: r.error.message });
+        set({ mode: 'normal', assistantError: r.error.message });
         return;
       }
       // Fill the editor for review — NEVER auto-execute (§5.2). Reviewing needs
       // the full pane, so expand it even if the user collapsed it mid-generation.
       set({
         mode: 'normal',
-        queryText: r.value.sql,
-        editorCaret: r.value.sql.length,
-        nlExplanation: r.value.explanation,
-        nlKind: r.value.kind,
-        completions: [],
+        ...draftReplacement(r.value.sql),
+        assistantExplanation: r.value.explanation,
+        assistantKind: r.value.kind,
         focus: 'editor',
         editorExpanded: true,
       });
     },
 
-    /** Ask AI to rewrite the last failed statement. The statement + the
-     *  database's error go to the provider — an explicit user action is the
-     *  consent, and the rewritten draft still lands in the editor for review,
-     *  never auto-executed. One attempt: a repair that fails leaves the error
-     *  up, and the loop could not be clamped without lying about when it ends. */
-    repairFromError: async () => {
-      const { failedSql, queryError, current, nlHistory } = get();
-      if (!generator || !failedSql || !queryError) return;
+    repairFailedQuery: async () => {
+      const { queryFailure } = get();
+      if (!generator || !queryFailure) return;
       generationAbort?.abort();
       const controller = new AbortController();
       generationAbort = controller;
-      set({ mode: 'generating', queryError: null, notice: null });
+      set({ mode: 'generating', assistantError: null, notice: null });
       if (!get().catalog) await buildCatalog();
       if (generationAbort !== controller) return;
-      // The last submitted prompt is the closest surviving record of intent —
-      // losing it would leave the model to re-derive a question it was never asked.
-      const nl = nlHistory.at(-1) ?? '';
+      const relevance = `${queryFailure.statement}\n${queryFailure.databaseError}`;
       const schema: SchemaContext = (() => {
         const cat = get().catalog;
-        return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
+        return cat ? schemaContextFor(cat, null, relevance) : { tables: [] };
       })();
       const profile = activeProfile();
       const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
       const r = await generateSql(
         generator,
-        { nl, schema, dialect, fix: { sql: failedSql, error: queryError } },
-        { signal: controller.signal },
+        {
+          task: {
+            kind: 'repair',
+            statement: queryFailure.statement,
+            databaseError: queryFailure.databaseError,
+          },
+          schema,
+          dialect,
+        },
+        {
+          signal: controller.signal,
+          ...(schema.omitted ? { lookup: resolveTables } : {}),
+        },
       );
       if (generationAbort !== controller) return;
       generationAbort = null;
       if (!r.ok) {
-        set({ mode: 'normal', queryError: r.error.message });
+        set({ mode: 'normal', assistantError: r.error.message });
         return;
       }
       set({
         mode: 'normal',
-        queryText: r.value.sql,
-        editorCaret: r.value.sql.length,
-        nlExplanation: r.value.explanation,
-        nlKind: r.value.kind,
-        completions: [],
-        failedSql: null,
+        ...draftReplacement(r.value.sql),
+        assistantExplanation: r.value.explanation,
+        assistantKind: r.value.kind,
         focus: 'editor',
         editorExpanded: true,
       });

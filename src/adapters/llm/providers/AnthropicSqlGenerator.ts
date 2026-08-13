@@ -11,8 +11,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type {
   SqlGenerator,
-  GenerateInput,
-  GenerateOutcome,
+  SqlDraftInput,
+  SqlDraftOutcome,
 } from '../../../application/ports/SqlGenerator.ts';
 import {
   buildSystemPrompt,
@@ -60,11 +60,11 @@ export class AnthropicSqlGenerator implements SqlGenerator {
     this.model = opts.model ?? DEFAULT_MODEL;
   }
 
-  async generate(input: GenerateInput, signal?: AbortSignal): Promise<GenerateOutcome> {
+  async generate(input: SqlDraftInput, signal?: AbortSignal): Promise<SqlDraftOutcome> {
     const response = await this.client.messages.create({
       model: this.model,
       max_tokens: 2000,
-      system: buildSystemPrompt(input.dialect, input.canRequestTables),
+      system: buildSystemPrompt(input),
       tools: input.canRequestTables
         ? [EMIT_SQL_TOOL, REQUEST_TABLES_TOOL]
         : [EMIT_SQL_TOOL],

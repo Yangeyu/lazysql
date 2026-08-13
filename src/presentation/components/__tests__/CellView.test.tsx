@@ -18,7 +18,7 @@ const flags: KeyFlags = {
   nlAvailable: false,
   errorAvailable: false,
   filterReturnAvailable: false,
-  fixAvailable: false,
+  repairAvailable: false,
 };
 const viewHints = footerHints('cell', flags);
 const editHints = footerHints('cellEdit', flags);

@@ -188,6 +188,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     const active = source();
     if (!active) return;
     const nav = beginNav();
+    get().setQuery('');
     set({
       focus: 'grid',
       surface: 'browse',
@@ -200,9 +201,6 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       structureRelations: [],
       structureError: null,
       structureScroll: 0,
-      // Browsing is a fresh context: drop any leftover draft so the editor
-      // echoes this object's browse statement, not the last query you ran.
-      queryText: '',
       historyIndex: null,
     });
     // One describe decides everything: an object with a column section has rows

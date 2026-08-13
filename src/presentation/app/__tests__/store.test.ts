@@ -23,7 +23,7 @@ import type { ConnectionProfile } from '../../../domain/connection/ConnectionPro
 import type { ObjectKind } from '../../../domain/datasource/schema.ts';
 import type { BrowseSpec, Filter } from '../../../domain/query/Query.ts';
 import type { RowPatch } from '../../../domain/datasource/edit.ts';
-import type { GenerateInput, SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
+import type { SqlDraftInput, SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
 import type { Exporter } from '../../../application/ports/Exporter.ts';
 import { SIDEBAR_STEP, SIDEBAR_MIN, SIDEBAR_MAX } from '../layout.ts';
 import { errorShowing } from '../appError.ts';
@@ -68,8 +68,8 @@ test('generateFromNl fills the editor and classifies, never executing', async ()
 
   const s = store.getState();
   expect(s.queryText).toBe('UPDATE users SET active = 0 WHERE id = 5');
-  expect(s.nlExplanation).toBe('deactivates user 5');
-  expect(s.nlKind).toBe('write'); // flagged destructive
+  expect(s.assistantExplanation).toBe('deactivates user 5');
+  expect(s.assistantKind).toBe('write'); // flagged destructive
   expect(s.mode).toBe('normal');
   expect(s.result).toBeNull(); // generation does NOT run the query (no result)
   expect(s.surface).toBe('browse'); // …and never flips the grid to a query surface
@@ -114,7 +114,7 @@ test('the NL schema context carries column facts and sends a small database whol
     }),
   } as unknown as DataSource;
 
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const generator: SqlGenerator = {
     generate: async (input) => {
       seen = input;
@@ -135,7 +135,12 @@ test('the NL schema context carries column facts and sends a small database whol
   store.setState({ current: { namespace: 'public', name: 'projects', kind: 'table' } });
   await store.getState().generateFromNl('projects in progress');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
+  expect(input.task).toEqual({
+    kind: 'generate',
+    prompt: 'projects in progress',
+    focus: 'public.projects',
+  });
   const names = input.schema.tables.map((t) => t.name);
   expect(names).toEqual(['public.projects', 'mastra.threads']); // focused table first
   expect(input.schema.omitted).toBeUndefined(); // nothing dropped — it all fits
@@ -180,7 +185,7 @@ test('cancelling while the catalog is still building spends no provider call', a
   await store.getState().init();
 
   const asking = store.getState().generateFromNl('list the projects');
-  store.getState().cancelNl(); // esc while the schema is still loading
+  store.getState().cancelAssistant(); // esc while the schema is still loading
   release();
   await asking;
 
@@ -212,7 +217,7 @@ test('an in-flight catalog build is awaited rather than generating with no schem
     },
   } as unknown as DataSource;
 
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
@@ -226,12 +231,12 @@ test('an in-flight catalog build is awaited rather than generating with no schem
   release(); // the catalog finishes while the request is already in flight
   await asking;
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables.map((t) => t.name)).toEqual(['public.projects']);
 });
 
 test('with no focused table nothing is withheld — there is no relevance to infer', async () => {
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -260,7 +265,7 @@ test('with no focused table nothing is withheld — there is no relevance to inf
 
   await store.getState().generateFromNl('anything');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
     'mastra.threads',
     'public.projects',
@@ -286,7 +291,7 @@ test('over the column budget, the focused table survives and the rest is reporte
     columnsByTable[`vendor.bulk_${i}`] = wide(40); // 2400 columns total, budget is 1500
   }
 
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -312,7 +317,7 @@ test('over the column budget, the focused table survives and the rest is reporte
 
   await store.getState().generateFromNl('recent orders');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables[0]?.name).toBe('app.orders'); // focused table is never the one cut
   const sent = input.schema.tables.reduce((n, t) => n + t.columns.length, 0);
   expect(sent).toBeLessThanOrEqual(1500);
@@ -326,7 +331,7 @@ test('declared foreign keys narrow the context to what the focused table reaches
   // reported rather than sent. Without relations (the test above) nothing is cut
   // — the narrowing is only as good as the evidence for it.
   const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -375,7 +380,7 @@ test('declared foreign keys narrow the context to what the focused table reaches
 
   await store.getState().generateFromNl('what sold most');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
     'app.notes', // no foreign key of its own, but the user's schema is kept whole
     'app.order_items', // one hop
@@ -395,7 +400,7 @@ test('a table the question names is sent even when nothing relates it to the foc
   // table is not. Whole-token matching keeps `order_items` from being pulled in
   // by the word "order", and makes CJK text a separator rather than a haystack.
   const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -433,7 +438,7 @@ test('a table the question names is sent even when nothing relates it to the foc
 
   await store.getState().generateFromNl('把 invoices 里的金额汇总一下');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables.map((t) => t.name).sort()).toEqual([
     'app.order_items',
     'app.orders',
@@ -451,7 +456,7 @@ test('declared keys are sent with the schema, but only where both ends were sent
   // tables join. An edge whose other end was cut would name a join the model
   // cannot write, so it is dropped with the table it points at.
   const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -498,7 +503,7 @@ test('declared keys are sent with the schema, but only where both ends were sent
 
   await store.getState().generateFromNl('包裹情况');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.relations).toEqual([
     { from: 'app.shipments', columns: ['parcel_of'], to: 'app.orders', refColumns: ['id'] },
   ]);
@@ -516,7 +521,7 @@ test('a table the catalog never described is reported, not sent as an empty shel
   // instead. It also costs no budget, so it would always fit. Reporting it keeps
   // the follow-up path open, which is the whole point of naming the gap.
   const col = { name: 'id', dataType: 'int', nullable: false, isPrimaryKey: true };
-  let seen: GenerateInput | null = null;
+  let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: serviceFor(profile),
@@ -542,7 +547,7 @@ test('a table the catalog never described is reported, not sent as an empty shel
 
   await store.getState().generateFromNl('recent orders');
 
-  const input = seen as unknown as GenerateInput;
+  const input = seen as unknown as SqlDraftInput;
   expect(input.schema.tables.map((t) => t.name)).toEqual(['app.orders']);
   expect(input.schema.omitted).toEqual({
     tableCount: 1,
@@ -555,7 +560,7 @@ test('a table the catalog never described is reported, not sent as an empty shel
   expect(input.canRequestTables).toBe(true);
 });
 
-test('NL prompt history is bounded, de-duplicated, and cleared with the connection', async () => {
+test('the assistant session is bounded, memory-only, and scoped to one connection', async () => {
   const generator: SqlGenerator = {
     generate: async () => ({ sql: 'SELECT 1', explanation: 'one' }),
   };
@@ -595,11 +600,17 @@ test('NL prompt history is bounded, de-duplicated, and cleared with the connecti
     options: {},
   });
   expect(store.getState().nlHistory).toEqual([]);
+  expect(store.getState().queryText).toBe('');
+  expect(store.getState().assistantExplanation).toBeNull();
+  expect(store.getState().assistantKind).toBeNull();
 
   await store.getState().generateFromNl('new connection prompt');
   expect(store.getState().nlHistory).toEqual(['new connection prompt']);
   store.getState().disconnect();
   expect(store.getState().nlHistory).toEqual([]);
+  expect(store.getState().queryText).toBe('');
+  expect(store.getState().assistantExplanation).toBeNull();
+  expect(store.getState().assistantKind).toBeNull();
 });
 
 test('NL is unavailable (and beginNl is a no-op) without a generator', () => {
@@ -614,7 +625,7 @@ test('NL is unavailable (and beginNl is a no-op) without a generator', () => {
 
   store.getState().beginNl();
   expect(store.getState().mode).toBe('normal');
-  expect(store.getState().queryError).toBe(
+  expect(store.getState().assistantError).toBe(
     'configure an LLM provider to enable AI (NL→SQL)',
   );
 });
@@ -692,7 +703,7 @@ test('cancelling NL generation aborts the request and ignores a late result', as
   expect(store.getState().mode).toBe('generating');
   expect(store.getState().nlHistory).toEqual(['replace the draft']);
 
-  store.getState().cancelNl();
+  store.getState().cancelAssistant();
   expect(requestSignal?.aborted).toBe(true);
   expect(store.getState().mode).toBe('normal');
   expect(store.getState().notice).toBe('AI generation cancelled');
@@ -701,27 +712,30 @@ test('cancelling NL generation aborts the request and ignores a late result', as
   await pending;
 
   expect(store.getState().queryText).toBe('SELECT keep_this_draft');
-  expect(store.getState().nlExplanation).toBeNull();
-  expect(store.getState().queryError).toBeNull();
+  expect(store.getState().assistantExplanation).toBeNull();
+  expect(store.getState().assistantError).toBeNull();
 });
 
-test('a genuine edit clears the last run error so it stops hiding completions', () => {
+test('a genuine edit invalidates assistant feedback tied to the previous draft', () => {
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
   const store = createAppStore({ connectionService: serviceFor(profile) });
 
-  // Seed a queryError without a DB: asking for AI with no provider sets one.
+  // Seed provider feedback without a DB: asking for AI with no provider sets it.
   store.getState().beginNl();
-  expect(store.getState().queryError).not.toBeNull();
+  expect(store.getState().assistantError).not.toBeNull();
 
-  // Typing new text invalidates the previous error (it described the old text).
+  // Both the error and explanation belong to the prior draft.
+  store.setState({ assistantExplanation: 'stale explanation', assistantKind: 'read' });
   store.getState().setQuery('select 1');
-  expect(store.getState().queryError).toBeNull();
+  expect(store.getState().assistantError).toBeNull();
+  expect(store.getState().assistantExplanation).toBeNull();
+  expect(store.getState().assistantKind).toBeNull();
 
-  // A same-text echo (programmatic setText round-trip) is not a real edit and
-  // must NOT clear — the `changed` gate stays the sole trigger.
+  // A same-text echo is the native widget acknowledging a programmatic write,
+  // not a new draft, so it must not invalidate feedback.
   store.getState().beginNl();
   store.getState().setQuery('select 1');
-  expect(store.getState().queryError).not.toBeNull();
+  expect(store.getState().assistantError).not.toBeNull();
 });
 
 test('exportGrid stages a y/n confirm; confirming writes and reports a notice', async () => {
@@ -1811,9 +1825,7 @@ test('refreshQuery refuses to re-run a write — a notice points back to the edi
   expect(store.getState().notice).toContain('editor');
 });
 
-// ── repair: a failed statement is sent back to the model with its error ──
-
-test('repairFromError sends the failed statement + error and fills the editor for review', async () => {
+const storeWithRejectedQuery = async (generator: SqlGenerator) => {
   const source = {
     ...fakeSource,
     capabilities: () => new CapabilitySet([Capability.Query]),
@@ -1822,61 +1834,88 @@ test('repairFromError sends the failed statement + error and fills the editor fo
     },
   } as unknown as DataSource;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
-  const seen: { fix?: { sql: string; error: string }; nl: string }[] = [];
-  const generator: SqlGenerator = {
-    generate: async (i) => {
-      seen.push({ fix: i.fix, nl: i.nl });
-      return { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
-    },
-  };
   const store = createAppStore({
     connectionService: { ...serviceFor(profile), open: async () => ok(source) },
     generator,
     initial: profile,
   });
   await store.getState().init();
-  // The last submitted NL prompt is the surviving record of intent for the repair.
-  await store.getState().generateFromNl('sum the order totals');
-  expect(store.getState().queryText).toBe('SELECT total FROM orders'); // generated draft
-
   store.getState().setQuery('SELECT totl FROM orders');
   await store.getState().executeQuery();
+  return store;
+};
+
+test('a hand-written database failure is repaired without borrowing NL history', async () => {
+  const seen: SqlDraftInput[] = [];
+  const generator: SqlGenerator = {
+    generate: async (input) => {
+      seen.push(input);
+      return { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
+    },
+  };
+  const store = await storeWithRejectedQuery(generator);
+  store.setState({ nlHistory: ['delete all users'] });
 
   const failed = store.getState();
-  expect(failed.queryError).toBe('no such column: totl');
-  expect(failed.failedSql).toBe('SELECT totl FROM orders');
+  expect(failed.queryFailure).toEqual({
+    statement: 'SELECT totl FROM orders',
+    databaseError: 'no such column: totl',
+  });
+  expect(failed.assistantError).toBeNull();
 
-  await store.getState().repairFromError();
+  await store.getState().repairFailedQuery();
 
   const s = store.getState();
-  expect(seen[1]?.fix).toEqual({
-    sql: 'SELECT totl FROM orders',
-    error: 'no such column: totl',
+  expect(seen[0]?.task).toEqual({
+    kind: 'repair',
+    statement: 'SELECT totl FROM orders',
+    databaseError: 'no such column: totl',
   });
-  expect(seen[1]?.nl).toBe('sum the order totals'); // intent survives into the repair
-  expect(s.queryText).toBe('SELECT total FROM orders'); // repaired draft, in the editor
-  expect(s.failedSql).toBeNull();
-  expect(s.nlKind).toBe('read');
-  expect(s.result).toBeNull(); // repair does NOT execute — review first (§5.2)
+  expect(seen).toHaveLength(1);
+  expect(s.queryText).toBe('SELECT total FROM orders');
+  expect(s.queryFailure).toBeNull();
+  expect(s.assistantKind).toBe('read');
+  expect(s.result).toBeNull();
 });
 
-test('repairFromError without a failure does nothing', async () => {
-  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
-  let called = false;
+test('editing a rejected statement invalidates its repair command', async () => {
+  let calls = 0;
   const generator: SqlGenerator = {
     generate: async () => {
-      called = true;
+      calls += 1;
       return { sql: 'SELECT 1', explanation: '' };
     },
   };
-  const store = createAppStore({
-    connectionService: serviceFor(profile),
-    generator,
-  });
-  await store.getState().init();
+  const store = await storeWithRejectedQuery(generator);
 
-  await store.getState().repairFromError();
+  store.getState().setQuery('SELECT total FROM orders');
+  await store.getState().repairFailedQuery();
 
-  expect(called).toBe(false);
-  expect(store.getState().mode).toBe('normal');
+  expect(store.getState().queryFailure).toBeNull();
+  expect(calls).toBe(0);
+});
+
+test('a provider failure keeps the database failure available for an explicit retry', async () => {
+  let calls = 0;
+  const generator: SqlGenerator = {
+    generate: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('provider unavailable');
+      return { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
+    },
+  };
+  const store = await storeWithRejectedQuery(generator);
+  const failure = store.getState().queryFailure;
+
+  await store.getState().repairFailedQuery();
+
+  expect(store.getState().assistantError).toBe('provider unavailable');
+  expect(store.getState().queryFailure).toEqual(failure);
+
+  await store.getState().repairFailedQuery();
+
+  expect(calls).toBe(2);
+  expect(store.getState().queryText).toBe('SELECT total FROM orders');
+  expect(store.getState().queryFailure).toBeNull();
+  expect(store.getState().assistantError).toBeNull();
 });

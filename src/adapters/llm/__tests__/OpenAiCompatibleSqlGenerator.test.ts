@@ -36,7 +36,11 @@ test('forwards the cancellation signal to fetch', async () => {
     const controller = new AbortController();
 
     await generator.generate(
-      { nl: 'one row', schema: { tables: [] }, dialect: 'SQLite' },
+      {
+        task: { kind: 'generate', prompt: 'one row' },
+        schema: { tables: [] },
+        dialect: 'SQLite',
+      },
       controller.signal,
     );
 
@@ -84,7 +88,11 @@ test('a request_tables call becomes a TableRequest, and the tool is offered only
       model: 'test-model',
       provider: 'test',
     });
-    const base = { nl: 'invoices total', schema: { tables: [] }, dialect: 'SQLite' };
+    const base = {
+      task: { kind: 'generate' as const, prompt: 'invoices total' },
+      schema: { tables: [] },
+      dialect: 'SQLite',
+    };
 
     const asked = await generator.generate({ ...base, canRequestTables: true });
     expect(toolNames).toEqual(['emit_sql', 'request_tables']);

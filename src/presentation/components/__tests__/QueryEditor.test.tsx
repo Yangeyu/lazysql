@@ -29,8 +29,8 @@ test('renders the bound query text in the SQL editor', async () => {
       onEditorChange={() => {}}
       onQuerySubmit={() => {}}
       generating={false}
-      nlExplanation={null}
-      nlKind={null}
+      assistantExplanation={null}
+      assistantKind={null}
       error={null}
       height={8}
       innerWidth={80}
@@ -62,9 +62,9 @@ test('a running AI generation advertises its escape cancel action', async () => 
       onEditorChange={() => {}}
       onQuerySubmit={() => {}}
       generating
-      nlExplanation={null}
-      nlKind={null}
-      error={null}
+      assistantExplanation={null}
+      assistantKind={null}
+      error="no such column: totl"
       height={8}
       innerWidth={80}
       onPaneClick={() => {}}
@@ -74,6 +74,7 @@ test('a running AI generation advertises its escape cancel action', async () => 
   await h.flush();
   await h.flush();
   expect(h.frame()).toContain('Generating SQL… · esc cancel');
+  expect(h.frame()).not.toContain('no such column: totl');
   h.cleanup();
 });
 
@@ -102,8 +103,8 @@ test('typing after non-ASCII text recomputes completions at the middle caret', a
         }}
         onQuerySubmit={() => {}}
         generating={false}
-        nlExplanation={null}
-        nlKind={null}
+        assistantExplanation={null}
+        assistantKind={null}
         error={null}
         height={8}
         innerWidth={80}
@@ -177,8 +178,8 @@ test('collapsed, it echoes the statement behind the grid and flags a kept draft'
       onEditorChange={() => {}}
       onQuerySubmit={() => {}}
       generating={false}
-      nlExplanation={null}
-      nlKind={null}
+      assistantExplanation={null}
+      assistantKind={null}
       error={null}
       height={3}
       innerWidth={80}
@@ -213,8 +214,8 @@ test('Ask AI arrows recall submitted prompts and then restore the current draft'
       onEditorChange={() => {}}
       onQuerySubmit={() => {}}
       generating={false}
-      nlExplanation={null}
-      nlKind={null}
+      assistantExplanation={null}
+      assistantKind={null}
       error={null}
       height={8}
       innerWidth={80}

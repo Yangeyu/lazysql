@@ -82,8 +82,8 @@ interface Props {
   onQuerySubmit: () => void;
   completions: string[];
   generating: boolean;
-  nlExplanation: string | null;
-  nlKind: StatementKind | null;
+  assistantExplanation: string | null;
+  assistantKind: StatementKind | null;
   error: string | null;
   /** Fixed panel height, including its border. */
   height: number;
@@ -210,8 +210,8 @@ const QueryEditorImpl = ({
   onQuerySubmit,
   completions,
   generating,
-  nlExplanation,
-  nlKind,
+  assistantExplanation,
+  assistantKind,
   error,
   height,
   innerWidth,
@@ -288,12 +288,12 @@ const QueryEditorImpl = ({
       ) : (
         <text wrapMode="none" selectable flexShrink={0}>
           <b fg={theme.magenta}>✦ ask </b>
-          {nlExplanation ? (
+          {assistantExplanation ? (
             <span fg={theme.magenta}>
-              {oneLine(nlExplanation)}
-              {nlKind && isDestructive(nlKind) ? (
+              {oneLine(assistantExplanation)}
+              {assistantKind && isDestructive(assistantKind) ? (
                 <b fg={theme.red}>
-                  {'  '}⚠ {nlKind.toUpperCase()}
+                  {'  '}⚠ {assistantKind.toUpperCase()}
                 </b>
               ) : null}
             </span>
@@ -335,13 +335,13 @@ const QueryEditorImpl = ({
       />
 
       {/* ── feedback: completions / generating / error / hint ── */}
-      {!expanded ? null : error ? (
-        <text fg={theme.red} wrapMode="none" flexShrink={0}>
-          error: {oneLine(error)}
-        </text>
-      ) : generating ? (
+      {!expanded ? null : generating ? (
         <text fg={theme.magenta} wrapMode="none" flexShrink={0}>
           ✦ Generating SQL… · esc cancel
+        </text>
+      ) : error ? (
+        <text fg={theme.red} wrapMode="none" flexShrink={0}>
+          error: {oneLine(error)}
         </text>
       ) : focused && !asking && completionsOn && completions.length > 0 ? (
         <text wrapMode="none" flexShrink={0}>

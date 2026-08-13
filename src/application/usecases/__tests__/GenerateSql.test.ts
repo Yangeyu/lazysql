@@ -7,7 +7,11 @@ const fakeGen = (sql: string): SqlGenerator => ({
   generate: async () => ({ sql, explanation: 'because reasons' }),
 });
 
-const input = { nl: 'anything', schema: { tables: [] }, dialect: 'SQLite' };
+const input = {
+  task: { kind: 'generate' as const, prompt: 'anything' },
+  schema: { tables: [] },
+  dialect: 'SQLite',
+};
 
 test('generates SQL and classifies a read', async () => {
   const r = unwrap(await generateSql(fakeGen('SELECT 1'), input));
@@ -137,39 +141,53 @@ test('a generator that asks again instead of answering fails loudly', async () =
   expect(r.ok).toBe(false);
 });
 
-test('a fix input turns the table follow-up off even when a lookup is offered', async () => {
-  // A repair has the failing statement in hand — asking for more tables cannot
-  // serve it, and a generator that asks anyway would stall the repair.
-  const seen: { canAsk: boolean | undefined; fix?: { sql: string; error: string } }[] = [];
+test('a repair can resolve an omitted table through the same bounded follow-up', async () => {
+  const seen: { canAsk: boolean | undefined; tables: string[] }[] = [];
   const generator: SqlGenerator = {
     generate: async (i) => {
-      seen.push({ canAsk: i.canRequestTables, fix: i.fix });
-      return { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
+      seen.push({
+        canAsk: i.canRequestTables,
+        tables: i.schema.tables.map((table) => table.name),
+      });
+      return seen.length === 1
+        ? { needTables: ['orders'] }
+        : { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
     },
   };
   const r = unwrap(
     await generateSql(
       generator,
-      { ...input, fix: { sql: 'SELECT totl FROM orders', error: 'no such column: totl' } },
-      { lookup: async () => [] },
+      {
+        ...input,
+        task: {
+          kind: 'repair',
+          statement: 'SELECT totl FROM orders',
+          databaseError: 'no such column: totl',
+        },
+        schema: { tables: [], omitted: { tableCount: 1, schemas: [] } },
+      },
+      { lookup: async () => [{ name: 'orders', columns: [] }] },
     ),
   );
-  expect(seen).toHaveLength(1); // one attempt: no retry loop
-  expect(seen[0]).toEqual({
-    canAsk: false,
-    fix: { sql: 'SELECT totl FROM orders', error: 'no such column: totl' },
-  });
+  expect(seen).toEqual([
+    { canAsk: true, tables: [] },
+    { canAsk: false, tables: ['orders'] },
+  ]);
   expect(r.sql).toBe('SELECT total FROM orders');
   expect(r.kind).toBe('read');
 });
 
-test('a repair whose generator asks for tables anyway fails loudly', async () => {
+test('a repair without a lookup cannot enter a hidden follow-up loop', async () => {
   const generator: SqlGenerator = {
     generate: async () => ({ needTables: ['whatever'] }),
   };
   const r = await generateSql(generator, {
     ...input,
-    fix: { sql: 'SELECT bad', error: 'no such table' },
+    task: {
+      kind: 'repair',
+      statement: 'SELECT bad',
+      databaseError: 'no such table',
+    },
   });
   expect(r.ok).toBe(false);
 });

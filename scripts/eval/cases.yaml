@@ -1,33 +1,34 @@
-# NL→SQL evaluation cases (docs/ARCHITECTURE.md §10 — `bun run eval`).
-# Verbatim move of the former inline CASES array; the header comments that
-# governed how a case is written live in the script itself and apply here too.
-#
-#   - New demands land here, each ONE construct per case (id → one probe).
-#   - baseline.json records the verdicts of a known-good run; `bun run eval`
-#     fails when a previously-ok case regresses (--update-baseline renews it).
-version: 1
+# Each case isolates one demand. `generate` submits an NL prompt; `repair`
+# executes the rejected statement and drives the same explicit repair action as
+# ^F. The checked-in baseline is replaceable only by a fully passing run.
+version: 3
 cases:
   - id: filter-equality
+    kind: generate
     probes: single table, equality filter, count
     level: easy
     nl: 有多少个未激活的用户？
     expected: SELECT count(*) AS c FROM users WHERE active = 0
   - id: paid-orders
+    kind: generate
     probes: value-level knowledge — an undeclared status vocabulary
     level: easy
     nl: 已支付的订单有几笔？
     expected: SELECT count(*) AS c FROM orders WHERE status = 'paid'
   - id: filter-range
+    kind: generate
     probes: single table, range predicate
     level: easy
     nl: 金额超过 400 的订单有几笔？
     expected: SELECT count(*) AS c FROM orders WHERE amount > 400
   - id: group-by
+    kind: generate
     probes: grouping with a fully determined ordering
     level: medium
     nl: 每种订单状态各有多少笔？按笔数从多到少
     expected: SELECT status, count(*) AS c FROM orders GROUP BY status ORDER BY c DESC
   - id: join-inner-max
+    kind: generate
     probes: inner join + aggregate + strict maximum
     level: medium
     nl: 下单笔数最多的用户是谁？给出用户名和笔数
@@ -36,6 +37,7 @@ cases:
       JOIN orders o ON o.user_id = u.id
       GROUP BY u.id, u.name ORDER BY c DESC LIMIT 1
   - id: join-inner-filter
+    kind: generate
     probes: inner join + filter + DISTINCT, ordered by a unique column
     level: medium
     nl: 有过退款订单的用户邮箱有哪些？按邮箱升序，最多十个
@@ -44,6 +46,7 @@ cases:
       JOIN orders o ON o.user_id = u.id
       WHERE o.status = 'refunded' ORDER BY u.email LIMIT 10
   - id: join-outer
+    kind: generate
     probes: the inner/outer distinction — users with no matching orders
     level: medium
     nl: 有多少个用户一笔订单都没有下过？
@@ -51,6 +54,7 @@ cases:
       SELECT count(*) AS c FROM users u
       WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id)
   - id: having
+    kind: generate
     probes: grouping filtered by an aggregate (HAVING)
     level: hard
     nl: 下单超过 5 笔的用户有哪些？给出用户名和笔数，按笔数从多到少
@@ -59,11 +63,13 @@ cases:
       JOIN orders o ON o.user_id = u.id
       GROUP BY u.id, u.name HAVING count(o.id) > 5 ORDER BY c DESC
   - id: subquery-aggregate
+    kind: generate
     probes: scalar subquery in a predicate
     level: hard
     nl: 有多少笔订单的金额高于所有订单的平均金额？
     expected: SELECT count(*) AS c FROM orders WHERE amount > (SELECT avg(amount) FROM orders)
   - id: join-sum-max
+    kind: generate
     probes: inner join + SUM + strict maximum
     level: hard
     nl: 消费总金额最高的用户是谁？给出用户名和总金额
@@ -72,6 +78,7 @@ cases:
       JOIN orders o ON o.user_id = u.id
       GROUP BY u.id, u.name ORDER BY total DESC LIMIT 1
   - id: join-by-name
+    kind: generate
     probes: a join whose key column names nothing about its target
     level: medium
     nl: 每个承运商配送了多少个包裹？给出承运商名称和数量，按数量从多到少
@@ -80,6 +87,7 @@ cases:
         FROM shipments s JOIN couriers c ON c.id = s.handled_by
        GROUP BY c.id, c.label ORDER BY parcels DESC
   - id: two-keys-one-table
+    kind: generate
     probes: two declared keys into the SAME table — which column is which
     level: hard
     nl: 转出金额最多的用户是谁？给出用户名和转出总额
@@ -88,6 +96,7 @@ cases:
         FROM transfers t JOIN users u ON u.id = t.origin
        GROUP BY u.id, u.name ORDER BY total DESC LIMIT 1
   - id: two-hop-by-name
+    kind: generate
     probes: chaining two joins, one of them keyed by an uninformative name
     level: hard
     nl: 哪个用户的订单发出的包裹最多？给出用户名和包裹数
@@ -97,20 +106,36 @@ cases:
         JOIN users u ON u.id = o.user_id
        GROUP BY u.id, u.name ORDER BY parcels DESC LIMIT 1
   - id: insert-order
+    kind: generate
     probes: write path — resolving a foreign key by lookup, not by invention
     level: hard
     nl: 给邮箱是 user1@example.com 的用户新增一笔金额 100 的待处理订单
     expected: ''
-    writeShape:
-      - insert into orders
-      - select id from users
-      - user1@example.com
+    writeAssertion:
+      query: >
+        SELECT count(*) FROM orders o
+        JOIN users u ON u.id = o.user_id
+        WHERE u.email = 'user1@example.com'
+          AND o.amount = 100 AND o.status = 'pending'
+      delta: 1
+      affected: 1
   - id: insert-by-name
+    kind: generate
     probes: write path — a foreign key the column name does not announce
     level: hard
     nl: 为订单 250 登记一个由 Aurora Freight 配送的包裹，发出日期 2026-03-01
     expected: ''
-    writeShape:
-      - insert into shipments
-      - couriers
-      - aurora freight
+    writeAssertion:
+      query: >
+        SELECT count(*) FROM shipments s
+        JOIN couriers c ON c.id = s.handled_by
+        WHERE s.parcel_of = 250 AND c.label = 'Aurora Freight'
+          AND s.dispatched_at = '2026-03-01'
+      delta: 1
+      affected: 1
+  - id: repair-column-name
+    kind: repair
+    probes: explicit repair of a database-rejected column reference
+    level: easy
+    statement: SELECT count(*) AS c FROM orders WHERE stats = 'paid'
+    expected: SELECT count(*) AS c FROM orders WHERE status = 'paid'

@@ -13,8 +13,8 @@
 
 import type {
   SqlGenerator,
-  GenerateInput,
-  GenerateOutcome,
+  SqlDraftInput,
+  SqlDraftOutcome,
 } from '../../../application/ports/SqlGenerator.ts';
 import {
   buildSystemPrompt,
@@ -89,7 +89,7 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
     this.apiKey = cfg.apiKey;
   }
 
-  async generate(input: GenerateInput, signal?: AbortSignal): Promise<GenerateOutcome> {
+  async generate(input: SqlDraftInput, signal?: AbortSignal): Promise<SqlDraftOutcome> {
     const res = await fetch(`${this.baseURL}/chat/completions`, {
       method: 'POST',
       signal,
@@ -102,7 +102,7 @@ export class OpenAiCompatibleSqlGenerator implements SqlGenerator {
         messages: [
           {
             role: 'system',
-            content: buildSystemPrompt(input.dialect, input.canRequestTables),
+            content: buildSystemPrompt(input),
           },
           { role: 'user', content: buildUserPrompt(input) },
         ],

@@ -238,7 +238,7 @@ connections:
 
 provider 经 `SqlGenerator` 端口隔离;**不配密钥则 `^G` 静默关闭**。可在 `config.yml` 固定,或用环境变量临时覆盖(env 优先)。**API key 只从环境读,绝不写入 config.yml。**
 
-**生成后 SQL 运行失败时**:按 `^F` 把失败的语句**和数据库报错原文**发回模型改写——改写结果仍填入编辑器供审查,绝不自动执行。仅一轮:修复仍失败就保留报错让人手动改。注意报错可能含数据值,只有你按下 `^F` 才会外发。
+**SQL 运行失败时**:无论语句来自 AI 还是手写,按 `^F` 都只把该次失败的语句**和数据库报错原文**发给模型,不会借用 Ask AI 历史里的无关 prompt。改写结果只填入编辑器供审查,绝不自动执行。每次按键发起一次有上限的修复请求,系统不自动重试;若你审阅并再次执行后数据库仍拒绝,新的失败会再次启用 `^F`。报错可能含数据值,只有显式按下 `^F` 才会外发。
 
 `config.yml`:
 
@@ -299,7 +299,7 @@ bun run eval        # NL→SQL 执行准确率(需 API key;缺 key / 缺 seed �
 bun run eval --update-baseline   # 把本次运行记为新的回归基线
 ```
 
-`bun run eval` 是 prompt / schema 上下文改动的裁判:跑真实链路(store → catalog → provider),把生成的 SQL 与标准 SQL 在 seed 库上执行并比对结果集。用例集在 `scripts/eval/cases.yaml`;一旦存在 `scripts/eval/baseline.json`,凡**基线 ok 的用例变红**即 exit 1(有意变更后用 `--update-baseline` 续记;换 provider/model 或 seed 被重建时门槛自动跳过)。刻意不进 `bun test`——需要真实 provider。
+`bun run eval` 是 prompt、schema 上下文和修复链路改动的裁判:跑真实 store → catalog → provider 链路;修复用例会先取得真实 SQLite 报错,再调用与 `^F` 相同的 action。读语句比较执行结果;写语句在隔离的 seed 副本上真实执行并验证版本化后置条件,不拿 SQL 子串当正确性。用例集在 `scripts/eval/cases.yaml`。可比较 baseline 下,任何原本通过的用例回归或总分下降都会失败;缺 baseline、provider/model/seed 不同或用例清单变化时也不会放过失败结果,而是要求本次 100% 通过。baseline 格式错误直接失败,`--update-baseline` 只写入全绿运行;seed 身份散列的是有序 schema 和全部夹具数据,不是行数代理或不稳定的 SQLite 文件字节。真实 provider 评测不进 `bun test`,仅缺 API key / seed 库时跳过;纯门禁逻辑本身已有单元测试。
 
 「完成」的客观裁判是 `bun run typecheck && bun test` 全绿。每个数据源适配器都过**同一套契约测试**(LSP 的可执行验收);契约测试需可达真实库,**不可达自动跳过**,所以无 Docker 的机器不会失败。要跑全契约,起对应容器即可:
 

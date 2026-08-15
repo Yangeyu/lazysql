@@ -47,7 +47,7 @@ import { createExportSlice } from './slices/export.ts';
 import type { SqlGenerator } from '../../application/ports/SqlGenerator.ts';
 import type { StatementKind } from '../../domain/query/classify.ts';
 import type { QueryHistoryStore } from '../../application/ports/QueryHistoryStore.ts';
-import type { SchemaCatalog } from '../completion/sqlCompleter.ts';
+import type { CompletionCandidate, SchemaCatalog } from '../completion/sqlCompleter.ts';
 import { SIDEBAR_WIDTH, SIDEBAR_STEP, clampSidebarWidth } from './layout.ts';
 import { appError, fromError, type AppError } from './appError.ts';
 
@@ -60,9 +60,9 @@ export type Focus = 'sidebar' | 'editor' | 'grid';
 export type Status = 'connecting' | 'ready' | 'error';
 // Cell editing is no longer a top-level mode — it lives in the cell inspector
 // overlay (`CellInspect.mode`), so it isn't listed here (ADR 0011).
-// Long-running modes (`exporting` / `generating`) capture input so `esc` can
-// cancel them. `nl` is the native Ask AI input. Keeping all three here avoids
-// parallel booleans that could describe impossible combinations.
+// Long-running modes capture input so `esc` can cancel them. `nl` is the native
+// Ask AI input. Keeping them in one union avoids parallel booleans that could
+// describe impossible combinations.
 // `filter` captures the grid's per-column filter input; `treeFilter` the sidebar's
 // object-name filter — distinct input surfaces on distinct panes.
 export type Mode =
@@ -72,6 +72,7 @@ export type Mode =
   | 'confirm'
   | 'connform'
   | 'exporting'
+  | 'querying'
   | 'nl'
   | 'generating';
 
@@ -221,6 +222,21 @@ export type CellInspect =
       readonly rowKey: RowKey;
     };
 
+/** Search state for the global action palette. The available actions themselves
+ * stay derived from keymap + current capabilities, never duplicated in store. */
+export interface ActionPaletteState {
+  readonly query: string;
+  readonly index: number;
+}
+
+/** The SQL request currently owned by the editor slice. Existing grid data
+ * remains visible while this is non-null; only the activity chrome changes. */
+export interface QueryActivity {
+  readonly kind: 'execute' | 'refresh';
+  readonly statement: string;
+  readonly startedAt: number;
+}
+
 export interface AppState {
   status: Status;
   /** The last failure: a one-line `message` for the status bar plus the driver
@@ -319,6 +335,11 @@ export interface AppState {
   /** Largest useful helpScroll, reported by the overlay from its viewport so
    *  scrolling clamps instead of running past the end (cf. gridViewportRows). */
   helpMaxScroll: number;
+  /** Shared vertical scroll for the mutually-exclusive confirm/error dialog. */
+  dialogScroll: number;
+  dialogMaxScroll: number;
+  /** F1 action search, or null when the workbench owns input normally. */
+  actionPalette: ActionPaletteState | null;
   /** The cell inspector overlay, or null when closed. */
   cellView: CellInspect | null;
 
@@ -337,10 +358,12 @@ export interface AppState {
   assistantError: string | null;
   queryFailure: QueryFailure | null;
   queryElapsedMs: number | null;
+  queryActivity: QueryActivity | null;
   history: string[];
   historyIndex: number | null;
   catalog: SchemaCatalog | null;
-  completions: string[];
+  completions: CompletionCandidate[];
+  completionIndex: number;
   /** Whether schema completion is active (toggled with ^T). Off → no candidates
    *  computed or shown, and Tab falls back to cycling panes. */
   completionsOn: boolean;
@@ -354,12 +377,20 @@ export interface AppState {
 
   init: () => Promise<void>;
   toggleHelp: () => void;
+  openActions: () => void;
+  closeActions: () => void;
+  setActionQuery: (query: string) => void;
+  moveAction: (delta: number, count: number) => void;
+  selectAction: (index: number, count: number) => void;
   /** Show or dismiss the retained error's details dialog. */
   setErrorDetails: (show: boolean) => void;
   /** Scroll the help overlay's body by `delta` lines, clamped to its content. */
   scrollHelp: (delta: number) => void;
   /** The overlay reports how far its content can scroll (0 when it all fits). */
   setHelpViewport: (maxScroll: number) => void;
+  scrollDialog: (delta: number) => void;
+  setDialogViewport: (maxScroll: number) => void;
+  resetDialogScroll: () => void;
   /** Select a sidebar tree row from a click (null row → just focus the pane). */
   clickTree: (row: number | null) => void;
   /** Select a grid data row from a click (null row → just focus the pane). */
@@ -518,14 +549,22 @@ export interface AppState {
   setQuery: (value: string, caret?: number) => void;
   /** Toggle schema completion on/off (^T). */
   toggleCompletions: () => void;
+  /** Submit the SQL editor's current interaction: accept the selected completion
+   *  when candidates are visible; otherwise execute the draft. */
+  submitEditor: () => void;
   executeQuery: () => Promise<void>;
+  /** Abort the owned SQL request and revoke its right to update the grid. */
+  cancelQuery: () => void;
   /** Re-run the query surface's statement in place. Read statements only —
    *  re-running a write/DDL would repeat its side effects, so those get a
    *  notice pointing back to the editor instead. */
   refreshQuery: () => Promise<void>;
   historyPrev: () => void;
   historyNext: () => void;
-  acceptCompletion: () => void;
+  moveCompletion: (delta: number) => void;
+  /** Hide the current candidate list without disabling completion. */
+  dismissCompletions: () => void;
+  acceptCompletion: (index?: number) => void;
   beginNl: () => void;
   /** Leave the Ask AI prompt or abort its in-flight provider request. */
   cancelAssistant: () => void;
@@ -667,6 +706,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
     /** Make `next` the live connection, reset per-connection state, load schema. */
     const attach = async (next: DataSource, id: string): Promise<void> => {
+      get().cancelQuery();
       if (active && active !== next) void active.disconnect();
       active = next;
       const canQuery = asQueryable(next) !== null;
@@ -707,11 +747,14 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         assistantKind: null,
         queryFailure: null,
         queryElapsedMs: null,
+        queryActivity: null,
         history: [],
         historyIndex: null,
         catalog: null,
         completions: [],
+        completionIndex: 0,
         nlHistory: [],
+        actionPalette: null,
       });
       // Restore this connection's persisted history (best-effort, async); guard
       // against a fast switch landing it on a different connection.
@@ -772,6 +815,9 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       helpOpen: false,
       helpScroll: 0,
       helpMaxScroll: 0,
+      dialogScroll: 0,
+      dialogMaxScroll: 0,
+      actionPalette: null,
       cellView: null,
 
       queryText: '',
@@ -779,10 +825,12 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       assistantError: null,
       queryFailure: null,
       queryElapsedMs: null,
+      queryActivity: null,
       history: [],
       historyIndex: null,
       catalog: null,
       completions: [],
+      completionIndex: 0,
       completionsOn: true,
 
       nlAvailable: false,
@@ -803,6 +851,24 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
       toggleHelp: () => set((s) => ({ helpOpen: !s.helpOpen, helpScroll: 0 })),
 
+      openActions: () => set({ actionPalette: { query: '', index: 0 }, helpOpen: false }),
+
+      closeActions: () => set({ actionPalette: null }),
+
+      setActionQuery: (query) => set({ actionPalette: { query, index: 0 } }),
+
+      moveAction: (delta, count) =>
+        set((s) => {
+          if (!s.actionPalette || count <= 0) return s;
+          const index = (s.actionPalette.index + delta + count) % count;
+          return { actionPalette: { ...s.actionPalette, index } };
+        }),
+
+      selectAction: (index, count) =>
+        set((s) => !s.actionPalette || count <= 0
+          ? s
+          : { actionPalette: { ...s.actionPalette, index: Math.max(0, Math.min(count - 1, index)) } }),
+
       setErrorDetails: (show) =>
         set((s) => (s.error === null ? {} : { errorDismissed: show ? null : s.error })),
 
@@ -817,6 +883,20 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
             ? s
             : { helpMaxScroll: maxScroll, helpScroll: Math.min(s.helpScroll, maxScroll) },
         ),
+
+      scrollDialog: (delta) =>
+        set((s) => ({
+          dialogScroll: Math.max(0, Math.min(s.dialogMaxScroll, s.dialogScroll + delta)),
+        })),
+
+      setDialogViewport: (maxScroll) =>
+        set((s) =>
+          s.dialogMaxScroll === maxScroll
+            ? s
+            : { dialogMaxScroll: maxScroll, dialogScroll: Math.min(s.dialogScroll, maxScroll) },
+        ),
+
+      resetDialogScroll: () => set({ dialogScroll: 0, dialogMaxScroll: 0 }),
 
       // Sidebar-tree actions live in treeSlice.ts; browse/grid actions in
       // browseSlice.ts; the SQL editor + NL→SQL in editorSlice.ts.
@@ -850,6 +930,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
       disconnect: () => {
         get().cancelAssistant();
+        get().cancelQuery();
         if (active) void active.disconnect();
         active = null;
         set({
@@ -865,11 +946,14 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           assistantKind: null,
           queryFailure: null,
           queryElapsedMs: null,
+          queryActivity: null,
           history: [],
           historyIndex: null,
           catalog: null,
           completions: [],
+          completionIndex: 0,
           mode: 'normal',
+          actionPalette: null,
           notice: null,
           objects: [],
           current: null,
@@ -952,8 +1036,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
 
       cycleFocus: () => {
         // Tab toggles only the two persistent panes, tree ↔ results. The editor
-        // is reached deliberately (`:`) and left with Esc, so it stays off the
-        // cycle — Tab never lands you mid-compose.
+        // is never a cycle target: `:` reaches it, while Esc or a no-candidate
+        // Tab leaves it. Pane cycling therefore never lands you mid-compose.
         get().focusPane(get().focus === 'sidebar' ? 'grid' : 'sidebar');
       },
 

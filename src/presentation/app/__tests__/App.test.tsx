@@ -287,16 +287,37 @@ test('d on a sidebar table drafts a DROP into the editor (does not run it)', asy
   h.cleanup();
 });
 
-test('schema-aware completion completes a table name on Tab', async () => {
+test('Tab selects a completion and Enter accepts it before a second Enter runs', async () => {
   const h = await renderApp();
   await h.until((f) => f.includes('widget'));
   h.press(':'); // query view → catalog builds (introspect + describe)
   await h.until((f) => f.includes('SQL>'));
   await h.type('SELECT * FROM wi'); // partial table name
-  await h.until((f) => f.includes('⇥')); // completion hint is shown
-  h.tab(); // Tab → accept the top candidate
+  await h.until((f) => !f.includes('⏎ run · ⇧⏎ newline'));
+  h.tab(); // Tab → select the top candidate; the draft is still partial
+  expect(h.frame()).toContain('FROM wi');
+  h.enter(); // Enter → accept, not execute
   await h.until((f) => f.includes('FROM widget')); // completed to "widget"
   expect(h.frame()).toContain('FROM widget');
+  h.enter(); // no candidate remains → execute
+  await h.until((f) => f.includes('Result') && f.includes('w1'));
+  h.cleanup();
+});
+
+test('Esc dismisses completions before a second Esc returns to results', async () => {
+  const h = await renderApp();
+  await h.until((f) => f.includes('widget'));
+  h.press(':');
+  await h.until((f) => f.includes('SQL>'));
+  await h.type('SELECT * FROM wi');
+  await h.until((f) => !f.includes('⏎ run · ⇧⏎ newline'));
+
+  h.esc();
+  await h.until((f) => f.includes('⏎ run · ⇧⏎ newline'));
+  expect(h.frame()).toContain('SELECT * FROM wi');
+
+  h.esc();
+  await h.until((f) => f.includes('⏎ inspect'));
   h.cleanup();
 });
 

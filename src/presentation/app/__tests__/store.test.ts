@@ -4,7 +4,7 @@
  * service opens a fake DataSource and the store connects to it on init().
  */
 
-import { test, expect } from 'bun:test';
+import { test, expect, mock } from 'bun:test';
 import { createAppStore } from '../store.ts';
 import { Capability, CapabilitySet } from '../../../domain/datasource/capabilities.ts';
 import { ok } from '../../../shared/Result.ts';
@@ -1581,9 +1581,9 @@ const editorStore = () =>
     connectionService: serviceFor({ id: 'e', name: 'E', driver: 'sqlite', options: {} }),
   });
 
-test('toggleCompletions flips the flag and clears candidates (gates Tab/accept)', () => {
+test('toggleCompletions flips the flag and clears candidates (gates selection/accept)', () => {
   const store = editorStore();
-  store.setState({ completions: ['name'], completionsOn: true });
+  store.setState({ completions: [{ value: 'name', kind: 'column' }], completionsOn: true });
 
   store.getState().toggleCompletions();
   expect(store.getState().completionsOn).toBe(false);
@@ -1597,12 +1597,73 @@ test('acceptCompletion replaces the partial word AT the caret, keeping the tail'
   const store = editorStore();
   // Caret sits right after "na", mid-statement — the tail " FROM t" must survive
   // (the old whole-text version would have replaced the trailing "t" instead).
-  store.setState({ queryText: 'SELECT na FROM t', editorCaret: 9, completions: ['name'], completionsOn: true });
+  store.setState({ queryText: 'SELECT na FROM t', editorCaret: 9, completions: [{ value: 'name', kind: 'column' }], completionsOn: true });
 
   store.getState().acceptCompletion();
 
   expect(store.getState().queryText).toBe('SELECT name FROM t');
   expect(store.getState().editorCaret).toBe(11); // just past the inserted word
+});
+
+test('completion selection wraps and acceptCompletion uses the selected candidate', () => {
+  const store = editorStore();
+  store.setState({
+    queryText: 'SEL',
+    editorCaret: 3,
+    completions: [
+      { value: 'SELECT', kind: 'keyword' },
+      { value: 'SELENIUM', kind: 'table' },
+    ],
+    completionIndex: 0,
+  });
+
+  store.getState().moveCompletion(-1);
+  expect(store.getState().completionIndex).toBe(1);
+  store.getState().acceptCompletion();
+  expect(store.getState().queryText).toBe('SELENIUM');
+});
+
+test('dismissCompletions hides candidates without turning completion off', () => {
+  const store = editorStore();
+  store.setState({
+    queryText: 'SEL',
+    editorCaret: 3,
+    completions: [{ value: 'SELECT', kind: 'keyword' }],
+    completionsOn: true,
+  });
+
+  store.getState().dismissCompletions();
+
+  expect(store.getState().completions).toEqual([]);
+  expect(store.getState().completionsOn).toBe(true);
+  expect(store.getState().queryText).toBe('SEL');
+});
+
+test('submitEditor accepts a visible completion instead of executing', () => {
+  const store = editorStore();
+  const executeQuery = mock(async () => {});
+  store.setState({
+    queryText: 'SEL',
+    editorCaret: 3,
+    completionsOn: true,
+    completions: [{ value: 'SELECT', kind: 'keyword' }],
+    executeQuery,
+  });
+
+  store.getState().submitEditor();
+
+  expect(store.getState().queryText).toBe('SELECT');
+  expect(executeQuery).not.toHaveBeenCalled();
+});
+
+test('submitEditor executes when no completion candidate is visible', () => {
+  const store = editorStore();
+  const executeQuery = mock(async () => {});
+  store.setState({ completions: [], executeQuery });
+
+  store.getState().submitEditor();
+
+  expect(executeQuery).toHaveBeenCalledTimes(1);
 });
 
 test('restoring a committed filter returns to its prior page, sort, and focused cell', async () => {
@@ -1797,6 +1858,95 @@ test('refreshQuery re-runs the read statement in place, leaving the editor draft
   expect(s.gridRow).toBe(0); // clamped to the shrunk result
   expect(s.queryText).toBe('select a fresh draft'); // draft untouched
   expect(s.statement).toBe('select n from t'); // echo unchanged
+});
+
+test('cancelQuery aborts the port request, keeps the old grid, and ignores a late result', async () => {
+  const pending: Array<{
+    signal: AbortSignal | undefined;
+    resolve: (result: ResultSet) => void;
+  }> = [];
+  const source = {
+    ...fakeSource,
+    capabilities: () => new CapabilitySet([Capability.Query]),
+    execute: async (_query: unknown, signal?: AbortSignal): Promise<ResultSet> =>
+      new Promise((resolve) => pending.push({ signal, resolve })),
+  } as unknown as DataSource;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  const store = createAppStore({
+    connectionService: { ...serviceFor(profile), open: async () => ok(source) },
+  });
+  await store.getState().connectProfile(profile);
+  const oldResult: ResultSet = {
+    shape: 'tabular',
+    columns: [{ name: 'old' }],
+    rows: [['kept']],
+    truncated: false,
+  };
+  store.setState({ result: oldResult, current: { name: 'items', kind: 'table' } });
+  store.getState().setQuery('select slow');
+
+  const run = store.getState().executeQuery();
+  expect(store.getState().mode).toBe('querying');
+  expect(store.getState().queryActivity?.statement).toBe('select slow');
+  expect(store.getState().result).toBe(oldResult);
+
+  store.getState().cancelQuery();
+  expect(pending[0]?.signal?.aborted).toBe(true);
+  expect(store.getState().mode).toBe('normal');
+  expect(store.getState().notice).toBe('query cancelled');
+
+  pending[0]?.resolve({
+    shape: 'tabular',
+    columns: [{ name: 'late' }],
+    rows: [['wrong']],
+    truncated: false,
+  });
+  await run;
+  expect(store.getState().result).toBe(oldResult);
+  expect(store.getState().surface).toBe('browse');
+});
+
+test('a replacement query revokes the first request so only the newest result lands', async () => {
+  const pending: Array<{
+    signal: AbortSignal | undefined;
+    resolve: (result: ResultSet) => void;
+  }> = [];
+  const source = {
+    ...fakeSource,
+    capabilities: () => new CapabilitySet([Capability.Query]),
+    execute: async (_query: unknown, signal?: AbortSignal): Promise<ResultSet> =>
+      new Promise((resolve) => pending.push({ signal, resolve })),
+  } as unknown as DataSource;
+  const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
+  const store = createAppStore({
+    connectionService: { ...serviceFor(profile), open: async () => ok(source) },
+  });
+  await store.getState().connectProfile(profile);
+
+  store.getState().setQuery('select first');
+  const first = store.getState().executeQuery();
+  store.getState().setQuery('select second');
+  const second = store.getState().executeQuery();
+  expect(pending[0]?.signal?.aborted).toBe(true);
+
+  pending[1]?.resolve({
+    shape: 'tabular',
+    columns: [{ name: 'value' }],
+    rows: [['newest']],
+    truncated: false,
+  });
+  await second;
+  pending[0]?.resolve({
+    shape: 'tabular',
+    columns: [{ name: 'value' }],
+    rows: [['stale']],
+    truncated: false,
+  });
+  await first;
+
+  expect(store.getState().result?.rows).toEqual([['newest']]);
+  expect(store.getState().statement).toBe('select second');
+  expect(store.getState().queryActivity).toBeNull();
 });
 
 test('refreshQuery refuses to re-run a write — a notice points back to the editor', async () => {

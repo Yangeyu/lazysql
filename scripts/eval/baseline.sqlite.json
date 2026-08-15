@@ -1,0 +1,28 @@
+{
+  "casesVersion": 4,
+  "fingerprint": "eed5e6b9534cd64e0e469a276c4c93946398fc5dac5eaf1a0d1f902d691454da",
+  "provider": "alibaba",
+  "model": "qwen3.7-plus",
+  "dialect": "sqlite",
+  "passed": 17,
+  "total": 17,
+  "verdicts": {
+    "filter-equality": "ok",
+    "paid-orders": "ok",
+    "filter-range": "ok",
+    "group-by": "ok",
+    "join-inner-max": "ok",
+    "join-inner-filter": "ok",
+    "join-outer": "ok",
+    "having": "ok",
+    "subquery-aggregate": "ok",
+    "monthly-orders": "ok",
+    "join-sum-max": "ok",
+    "join-by-name": "ok",
+    "two-keys-one-table": "ok",
+    "two-hop-by-name": "ok",
+    "insert-order": "ok",
+    "insert-by-name": "ok",
+    "repair-column-name": "ok"
+  }
+}

@@ -16,14 +16,15 @@
 
 - 🔌 **多数据源**:PostgreSQL · MySQL/MariaDB · SQLite · MongoDB · Redis
 - 📊 **浏览 / 编辑**:分页 · 列排序 · 列筛选 · 行级编辑与删除(参数化、跑在真事务里,`affected≠1` 自动回滚)
-- ⌨️ **SQL 编辑器**:**多行编辑** · 执行 · 按连接持久化的历史(`^P/^N`)· **schema 感知补全**(表名 / 按 FROM 作用域的列名 / 关键字,`^T` 开关)
+- ⌨️ **SQL 编辑器**:**多行编辑** · 可取消执行与实时耗时 · 按连接持久化的历史(`^P/^N`)· **schema + 方言感知补全**,候选区分关键字/表/列/schema(Tab/Shift+Tab 选择,Enter 或点击接受)
 - 📤 **数据导出**:导出为 **CSV · JSON · SQL**——当前网格视图、整张表、整个 schema/类别,或多选(`v` 标记)的若干表;流式写盘、常量内存、可取消(`esc`)、实时行数进度。CSV 一表一文件,JSON 与 SQL 各自合并为单文件
 - 🧬 **Schema 内省**:表 / 视图 / 索引 / 序列 / 触发器 / 存储过程;查看对象的列与 DDL 定义
 - 🛡️ **破坏性操作守卫**:无 `WHERE` 的 `UPDATE/DELETE`、`DROP`、`TRUNCATE` 一律弹**居中确认弹窗**,回显将执行的完整 SQL;Postgres 因依赖而 `DROP` 失败时,提供 `CASCADE` 重试并**点名列出会被连带删除的对象**
 - 🌳 **tree 实时同步**:DDL(`CREATE/DROP/ALTER/…`)执行成功后自动刷新对象树
 - 🤖 **NL→SQL**:`^G` 输入自然语言,LLM 生成 SQL **填入编辑器供审查**(绝不自动执行);Ask AI 中 `↑/↓` 召回当前连接的内存 prompt 历史,`esc` 或点击任一面板/SQL 编辑区退出输入,`esc` 可取消生成,破坏性语句红色 ⚠ 标注;运行失败后 `^F` 把语句 + 数据库报错发回模型改写(仍填回编辑器供审查)
 - 🗂️ **连接管理**:多连接配置 · in-TUI 新建 / 编辑 / 测试连接 · 密码与配置分离存储(可选 OS Keychain) · **SSH 隧道**直连跳板机后的数据库(key/agent 认证,支持 `~/.ssh/config` 别名)
-- 🖱️ **现代终端体验**:鼠标 / 滚轮 · 系统剪贴板复制 · 全单元格检查器(长文本按显示宽度换行,中文不截断)
+- 🔎 **动作搜索**:`F1` 搜索并执行当前上下文可用动作;palette、footer、帮助和快捷键都来自同一份能力门控 keymap
+- 🖱️ **现代终端体验**:鼠标 / 滚轮 · 可点击 Data/DDL、表头和补全候选 · 系统剪贴板复制 · 长弹窗可滚动 · 窄终端安全 · 全单元格检查器(长文本按显示宽度换行,中文不截断)
 
 ## 📦 安装
 
@@ -100,6 +101,7 @@ vim 风格,面板式。下面按上下文分组;完整列表在 app 内按 `?` �
 
 | 键 | 作用 |
 |----|------|
+| `F1` | 搜索并执行当前上下文可用动作 |
 | `` ` `` | 切换连接(回到选择器) |
 | `:` | 打开 SQL 编辑器 |
 | `^O` | 展开 / 收起 SQL 编辑器 |
@@ -113,7 +115,7 @@ vim 风格,面板式。下面按上下文分组;完整列表在 app 内按 `?` �
 | `?` | 切换帮助 |
 | `q` | 退出 |
 
-写入被拒、连接丢失或导出失败时会自动弹出完整错误详情。`esc` / `⏎` 关闭;`!` 可重新打开保留的详情。
+写入被拒、连接丢失或导出失败时会自动弹出完整错误详情。长诊断可用 `j`/`k`、方向键或滚轮滚动;`esc` / `⏎` 关闭,`!` 可重新打开保留的详情。
 
 **侧栏(树)**
 
@@ -151,20 +153,22 @@ vim 风格,面板式。下面按上下文分组;完整列表在 app 内按 `?` �
 | `n` / `p` | 下 / 上一页 |
 | `D` | 切换 Data / DDL 标签 |
 
+Data/DDL 标签可点击。点击列头会选中该列,并把当前 browse 排序依次切为升序、降序、无;拖拽单元格文本仍走终端原生选择。
+
 **SQL 编辑器**
 
 | 键 | 作用 |
 |----|------|
-| `⏎` | 运行查询(结果显示在网格) |
+| `⏎` | 有候选时接受当前候选;无候选时运行查询 |
 | `⇧⏎` | 插入换行——编写多行 SQL |
-| `tab` | 接受补全,否则切到下一面板 |
+| `tab` / `⇧tab` | 选择下 / 上一个补全候选;无候选时切换面板 |
 | `^P` / `^N` | 上 / 下一条历史 |
 | `^T` | 开关 schema 感知补全 |
 | `^G` | 从自然语言生成 SQL(`esc` 或点击任一面板/SQL 编辑区退出输入;`esc` 可取消生成) |
 | `^F` | 用 AI 修复失败的 SQL——语句 + 数据库报错发给 provider,改写结果填入编辑器供审查(失败后可用的 ^F) |
 | `↑` / `↓`(Ask AI) | 召回上一条 / 下一条已提交 prompt(仅存内存,切换连接后清空) |
 | `^C` | 清空草稿 |
-| `esc` | 回到结果网格 |
+| `esc` | 先关闭可见补全,再次按下回到结果网格;查询运行中则取消查询并保留原网格 |
 
 **确认弹窗**
 
@@ -173,6 +177,7 @@ vim 风格,面板式。下面按上下文分组;完整列表在 app 内按 `?` �
 | `y` | 应用待执行的写操作 / 执行导出 |
 | `n` | 取消 |
 | `f` | 循环导出格式(CSV / JSON / SQL)——仅导出确认 |
+| `j` / `k` · `↑` / `↓` | 滚动长语句或详情 |
 
 **单元格检查器**
 
@@ -294,25 +299,19 @@ bun start          # 从源码运行(「用法」里的启动参数同样适用,
 
 ```bash
 bun run typecheck   # 严格类型检查
-bun test            # 单元 + 五引擎适配器契约 + 持久化 + 无头 TUI 集成
-bun run eval        # NL→SQL 执行准确率(需 API key;缺 key / 缺 seed 库自动跳过)
-bun run eval --update-baseline   # 把本次运行记为新的回归基线
+bun test            # 单元 + 当前可达的适配器契约 + 持久化 + 无头 TUI 集成
+bun run test:contracts:live --down   # 自管四个真实库;任何契约 skip 都失败
+bun run eval        # SQLite/PostgreSQL/MySQL NL→SQL 矩阵;不可达目标可跳过
+bun run eval:full   # 发布门禁:provider 与三个目标必须全部存在
+bun run eval --update-baseline   # 全绿后替换所选方言各自的 baseline
 ```
 
-`bun run eval` 是 prompt、schema 上下文和修复链路改动的裁判:跑真实 store → catalog → provider 链路;修复用例会先取得真实 SQLite 报错,再调用与 `^F` 相同的 action。读语句比较执行结果;写语句在隔离的 seed 副本上真实执行并验证版本化后置条件,不拿 SQL 子串当正确性。用例集在 `scripts/eval/cases.yaml`。可比较 baseline 下,任何原本通过的用例回归或总分下降都会失败;缺 baseline、provider/model/seed 不同或用例清单变化时也不会放过失败结果,而是要求本次 100% 通过。baseline 格式错误直接失败,`--update-baseline` 只写入全绿运行;seed 身份散列的是有序 schema 和全部夹具数据,不是行数代理或不稳定的 SQLite 文件字节。真实 provider 评测不进 `bun test`,仅缺 API key / seed 库时跳过;纯门禁逻辑本身已有单元测试。
+`bun run eval` 是 prompt、schema 上下文、修复与方言改动的裁判:在 SQLite、PostgreSQL、MySQL 上跑真实 store → catalog → provider → database 链路;修复用例先取得目标数据库的真实报错,再调用与 `^F` 相同的 action。读语句比较执行结果;写语句在目标的真实事务里检查影响行数和版本化业务后置条件,随后回滚,不拿 SQL 子串当正确性。用例集在 `scripts/eval/cases.yaml`,只有真实语法差异才写分方言 gold。每个方言有独立 baseline,身份包含 provider/model、dialect,以及有序 schema + 全量夹具数据的 SHA-256。可比较时任何单例回归或总分下降都失败;不可比较时要求当前目标 100% 通过。baseline 格式错误直接失败,`--update-baseline` 只写入全绿运行。真实 provider 评测不进 `bun test`;`eval:full` 不允许缺 provider 或缺目标。
 
-「完成」的客观裁判是 `bun run typecheck && bun test` 全绿。每个数据源适配器都过**同一套契约测试**(LSP 的可执行验收);契约测试需可达真实库,**不可达自动跳过**,所以无 Docker 的机器不会失败。要跑全契约,起对应容器即可:
+本地「完成」的客观裁判是 `bun run typecheck && bun test` 全绿。每个数据源适配器都过共享契约(LSP 的可执行验收);普通测试在服务**不可达时自动跳过**,所以无 Docker 的机器仍可开发。CI 与发布要求更强证据:`test:contracts:live` 从 `docker-compose.test.yml` 启动并等待 PostgreSQL、MySQL、MongoDB、Redis,只跑真实库契约,JUnit 中出现一个 skip 也失败。release 脚本与 tag 工作流还强制三方言完整 eval。
 
 ```bash
-# PostgreSQL
-docker run -d --name lazysql-pg -e POSTGRES_PASSWORD=lazysql \
-  -e POSTGRES_USER=lazysql -e POSTGRES_DB=lazysql -p 5432:5432 postgres:16-alpine
-# MySQL / MariaDB
-docker run -d --name lazysql-mysql -e MARIADB_ROOT_PASSWORD=lazysql -p 3306:3306 mariadb:11
-# MongoDB
-docker run -d --name lazysql-mongo -p 27017:27017 mongo:7
-# Redis
-docker run -d --name lazysql-redis -p 6379:6379 redis:7-alpine
+bun run test:contracts:live --down
 ```
 
 贡献者请先读 **[CLAUDE.md](CLAUDE.md)**(工作守则:分层、命名、提交规范)与 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**。提交走 Conventional Commits(`.githooks` + commitlint 强制),`bun install` 时 `prepare` 脚本会把 `core.hooksPath` 指向 `.githooks`。

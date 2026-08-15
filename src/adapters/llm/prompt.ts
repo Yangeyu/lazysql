@@ -72,6 +72,10 @@ Rules:${tableRequestRule}
 - Each column is listed as \`name type\` followed by any of: PK (primary key),
   NOT NULL, and [v1,v2] (the only values an enum column accepts — use them
   verbatim, never a translation or a guess).
+- For a categorical text column with no listed values, do not translate a stored
+  literal into the request's language. Prefer a conventional lowercase English
+  code (for example, refunded rather than a localized label) and report it as an
+  assumption.
 - Prefer a read-only SELECT unless the request clearly asks to modify data.
 - On INSERT, supply every NOT NULL column that has no default; a column whose
   value must match another table's row should be resolved with a subquery rather

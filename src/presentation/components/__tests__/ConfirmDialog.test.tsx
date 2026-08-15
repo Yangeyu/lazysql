@@ -17,6 +17,9 @@ test('a danger CASCADE confirm shows the statement and names every dependent', a
       tone="danger"
       termRows={24}
       termCols={90}
+      offset={0}
+      onScroll={() => {}}
+      onViewport={() => {}}
     />,
     { width: 90, height: 24 },
   );
@@ -41,6 +44,9 @@ test('a normal confirm omits the danger marker and the dependents block', async 
       tone="normal"
       termRows={24}
       termCols={90}
+      offset={0}
+      onScroll={() => {}}
+      onViewport={() => {}}
     />,
     { width: 90, height: 24 },
   );
@@ -51,4 +57,34 @@ test('a normal confirm omits the danger marker and the dependents block', async 
   expect(frame).not.toContain('⚠');
   expect(frame).not.toContain('also drops:');
   h.cleanup();
+});
+
+test('a short terminal scrolls instead of dropping the tail of a confirmation', async () => {
+  let maxScroll = 0;
+  const details = Array.from({ length: 20 }, (_, index) => `dependent-${index}`);
+  const render = (offset: number) => renderTest(
+    <ConfirmDialog
+      title="Cascade?"
+      statement="DROP TABLE t CASCADE"
+      details={details}
+      tone="danger"
+      termRows={10}
+      termCols={50}
+      offset={offset}
+      onScroll={() => {}}
+      onViewport={(max) => { maxScroll = max; }}
+    />,
+    { width: 50, height: 10 },
+  );
+
+  const top = await render(0);
+  await top.flush();
+  expect(top.frame()).toContain('j/k scroll');
+  expect(maxScroll).toBeGreaterThan(0);
+  top.cleanup();
+
+  const bottom = await render(999);
+  await bottom.flush();
+  expect(bottom.frame()).toContain('dependent-19');
+  bottom.cleanup();
 });

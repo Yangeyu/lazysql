@@ -9,13 +9,15 @@
  *     store normalizes JSON, so saving can't silently reformat a text column).
  *     Enter remains a newline, so multi-line JSON is editable.
  *
- * The panel is a FIXED size (derived once from the terminal, not from the value).
+ * The panel adapts to the value up to a terminal-relative cap; scrolling never
+ * changes its geometry for the same opened value.
  * Pure projection of the store's `cellView` slice; the store keeps no edit draft
  * — submitEdit reads the widget's text on save. Shortcut behaviour and the
  * rendered footer both come from the keymap; App passes the current `hints`.
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
+import stringWidth from 'string-width';
 import {
   TextAttributes,
   type MouseEvent,
@@ -27,6 +29,7 @@ import { formatCellValue } from './cellFormat.ts';
 import { wrapByWidth } from './wrapText.ts';
 import { theme, INPUT_CURSOR } from '../theme/theme.ts';
 import { Overlay } from './Overlay.tsx';
+import { scrollWindow } from './scrollWindow.ts';
 
 /** ^S saves; Enter stays a newline (the textarea default) so multi-line values
  *  are editable. See ADR 0011. */
@@ -70,12 +73,6 @@ const CellViewImpl = ({
   onScroll,
   onEditSubmit,
 }: Props) => {
-  // Fixed panel geometry, derived from the terminal once (not from the value).
-  const width = Math.max(24, Math.min(termCols - 8, 100));
-  const height = Math.max(8, termRows - 6);
-  const innerW = width - 4; // border (2) + paddingX (2)
-  const bodyRows = Math.max(1, height - 4); // title + footer inside the border
-
   const editRef = useRef<TextareaRenderable | null>(null);
   // Seed the caret at the end of the value so typing appends (matching the old
   // inline editor); only relevant while editing.
@@ -84,13 +81,29 @@ const CellViewImpl = ({
     if (mode === 'edit' && ta) ta.cursorOffset = ta.plainText.length;
   }, [mode]);
 
-  // Hooks run unconditionally (before the mode branch); `display` is unused while
-  // editing but must stay in a stable hook order.
   const { type, lines } = useMemo(() => formatCellValue(value), [value]);
+  const availableWidth = Math.max(1, termCols - 2);
+  const naturalWidth = Math.max(
+    20,
+    stringWidth(column) + stringWidth(type) + 14,
+    stringWidth(hints) + 4,
+    ...lines.map((line) => stringWidth(line) + 4),
+  );
+  const width = Math.min(100, availableWidth, naturalWidth);
+  const innerW = Math.max(1, width - 4); // border (2) + paddingX (2)
   const display = useMemo(
     () => lines.flatMap((ln) => wrapByWidth(ln, innerW)),
     [lines, innerW],
   );
+  const availableHeight = Math.max(1, termRows - 2);
+  const minimumHeight = Math.min(8, availableHeight);
+  const viewHeight = Math.min(availableHeight, Math.max(minimumHeight, display.length + 4));
+  const editHeight = Math.min(
+    availableHeight,
+    Math.max(minimumHeight, Math.floor(termRows * 0.7)),
+  );
+  const height = mode === 'edit' ? editHeight : viewHeight;
+  const bodyRows = Math.max(0, height - 4); // title + footer inside the border
 
   const titleRow = (tag?: React.ReactNode) => (
     <text wrapMode="none">
@@ -135,10 +148,9 @@ const CellViewImpl = ({
   // ── view mode ── (`display` wraps each logical line to the panel width by
   // display columns, so CJK wraps instead of clipping and horizontal overflow
   // becomes more rows, not hidden text.)
-  const maxOffset = Math.max(0, display.length - bodyRows);
-  const top = Math.min(offset, maxOffset);
+  const { top, maxScroll: maxOffset, visible } = scrollWindow(display, offset, bodyRows);
   // Pad the window to a constant length so the footer never shifts row.
-  const window = display.slice(top, top + bodyRows);
+  const window = [...visible];
   while (window.length < bodyRows) window.push('');
 
   return (

@@ -74,6 +74,9 @@ const parseDependents = (detail: string | undefined): string[] => {
 
 export class PostgresDialect implements Dialect {
   readonly id = 'postgres';
+  readonly completionKeywords = [
+    'RETURNING', 'ILIKE', 'SERIAL', 'BIGSERIAL', 'JSONB', 'UNNEST', 'CONFLICT',
+  ];
 
   listObjectsQuery(): Query {
     // One UNION yields a uniform (ns, name, kind) row per object across every

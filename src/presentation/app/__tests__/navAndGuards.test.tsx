@@ -39,7 +39,7 @@ test('row indicator + g/G move the cursor across the loaded rows', async () => {
   const h = await mount();
   await h.until((f) => f.includes('NavDB'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT id FROM t ORDER BY id');
   h.enter();
   await h.until((f) => f.includes('3 rows')); // query surface, 3 rows
@@ -56,7 +56,7 @@ test('a qualified UPDATE reports the rows it affected', async () => {
   const h = await mount();
   await h.until((f) => f.includes('NavDB'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('UPDATE t SET id = id + 10 WHERE id <= 2');
   h.enter();
   await h.until((f) => f.includes('2 affected')); // no confirm — runs straight through
@@ -67,7 +67,7 @@ test('an unqualified DELETE is held behind a confirm; cancel does not run it', a
   const h = await mount();
   await h.until((f) => f.includes('NavDB'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('DELETE FROM t');
   h.enter();
   await h.until((f) => f.includes('affects ALL rows')); // guarded, not run
@@ -82,7 +82,7 @@ test('a DROP from the editor is held behind a confirm; cancel does not run it', 
   const h = await mount();
   await h.until((f) => f.includes('NavDB'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('DROP TABLE t');
   h.enter();
   await h.until((f) => f.includes('irreversible')); // guarded, not run straight off ⏎
@@ -97,7 +97,7 @@ test('confirming an unqualified DELETE runs it against every row', async () => {
   const h = await mount(); // beforeEach reseeds the table to three rows
   await h.until((f) => f.includes('NavDB'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('DELETE FROM t');
   h.enter();
   await h.until((f) => f.includes('affects ALL rows'));

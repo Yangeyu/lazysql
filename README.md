@@ -16,14 +16,15 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 
 - 🔌 **Multiple data sources**: PostgreSQL · MySQL/MariaDB · SQLite · MongoDB · Redis
 - 📊 **Browse / edit**: pagination · column sort · column filter · row-level edit and delete (parameterized, run inside a real transaction, auto-rollback when `affected≠1`)
-- ⌨️ **SQL editor**: **multi-line editing** · execute · per-connection persistent history (`^P/^N`) · **schema-aware completion** (table names / column names scoped by FROM / keywords, toggle with `^T`) · collapses to a **one-line echo bar** (`^O`) so the grid keeps the screen
+- ⌨️ **SQL editor**: **multi-line editing** · cancellable execution with live elapsed time · per-connection persistent history (`^P/^N`) · **schema + dialect-aware completion** with typed keyword/table/column/schema candidates (Tab/Shift+Tab to select, Enter or click to accept) · collapses to a **one-line echo bar** (`^O`) so the grid keeps the screen
 - 📤 **Data export**: to **CSV · JSON · SQL** — the current grid view, a whole table, an entire schema/category, or a multi-select of tables (`v` to mark); streamed to disk at constant memory, cancellable (`esc`), with a live row count. CSV writes one file per table; JSON and SQL each combine into a single file. JSON-typed columns (`jsonb`, `json`, …) are embedded as native JSON, not escaped strings
 - 🧬 **Schema introspection**: tables / views / indexes / sequences / triggers / stored procedures / Postgres enums; inspect an object's columns (enum columns show their allowed values, foreign-key columns show what they point at) and DDL definition
 - 🛡️ **Destructive-operation guard**: a `WHERE`-less `UPDATE/DELETE`, `DROP`, or `TRUNCATE` always pops a **centered confirmation dialog** echoing the full SQL to be run; when a Postgres `DROP` fails due to dependents, it offers a `CASCADE` retry and **names the objects that would be dropped along with it**
 - 🌳 **Object tree**: filter objects by name with `/` or `f` (live-narrows as you type) · auto-refreshes after a successful DDL (`CREATE/DROP/ALTER/…`)
 - 🤖 **NL→SQL**: press `^G`, type natural language, and the LLM generates SQL **placed into the editor for review** (never auto-executed); `↑/↓` recalls submitted prompts from the active connection's in-memory session, `esc` or clicking a pane/SQL editing area exits the prompt, `esc` cancels an in-flight request, and destructive statements are flagged with a red ⚠ — and after a run fails, `^F` sends the statement + the database's error back to the model and lands the rewrite in the editor for review
 - 🗂️ **Connection management**: multi-connection config · create / edit / test connections in-TUI · passwords stored separately from config (optional OS Keychain) · **SSH tunnel** to databases behind a bastion (key/agent auth, `~/.ssh/config` aliases work)
-- 🖱️ **Modern terminal UX**: mouse / scroll wheel · system-clipboard copy · full-cell inspector (long text wraps by display width, no CJK truncation)
+- 🔎 **Action search**: `F1` searches and runs the actions available in the current context; the palette, footer, help and shortcuts all derive from the same capability-gated keymap
+- 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell inspector (long text wraps by display width, no CJK truncation)
 
 ## 📦 Installation
 
@@ -100,6 +101,7 @@ vim-style, panel-based. Grouped by context below; the full list is in-app via `?
 
 | Key | Action |
 |----|------|
+| `F1` | Search and run actions available in the current context |
 | `` ` `` | Switch connection (back to the picker) |
 | `:` | Enter and focus the SQL editor (expands it if collapsed) |
 | `^O` | Expand / collapse the SQL editor — collapsed it is a one-line echo of the SQL behind the grid |
@@ -113,7 +115,7 @@ vim-style, panel-based. Grouped by context below; the full list is in-app via `?
 | `?` | Toggle help |
 | `q` | Quit |
 
-Failures (a refused write, a lost connection, a failed export…) pop an error dialog with the full message, the driver's error code and its detail. `esc` / `⏎` dismisses it; `!` reopens the retained details.
+Failures (a refused write, a lost connection, a failed export…) pop an error dialog with the full message, the driver's error code and its detail. Scroll long diagnostics with `j`/`k`, arrows or the wheel; `esc` / `⏎` dismisses it and `!` reopens the retained details.
 
 **Sidebar (tree)**
 
@@ -156,6 +158,8 @@ Failures (a refused write, a lost connection, a failed export…) pop an error d
 | `n` / `p` | Next / previous page |
 | `D` | Toggle Data / DDL tab |
 
+The Data/DDL tabs are clickable. Clicking a column header selects it and cycles the active browse sort through ascending, descending and none; dragging cell text still uses native terminal selection.
+
 **DDL / structure tab**
 
 | Key | Action |
@@ -170,9 +174,9 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 
 | Key | Action |
 |----|------|
-| `⏎` | Run the query (results show in the grid) |
+| `⏎` | Accept the selected completion when candidates are visible; otherwise run the query |
 | `⇧⏎` | Insert a newline — compose multi-line SQL |
-| `tab` | Accept completion, otherwise move to the next panel |
+| `tab` / `⇧tab` | Select the next / previous completion candidate; without candidates, move pane |
 | `^P` / `^N` | Previous / next history entry |
 | `^T` | Toggle schema-aware completion |
 | `^G` | Generate SQL from natural language (`esc` or clicking a pane/SQL editing area exits the prompt; `esc` cancels generation) |
@@ -180,7 +184,7 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | `↑` / `↓` (Ask AI) | Recall the previous / next submitted prompt (memory-only; cleared on connection switch) |
 | `^C` | Clear the draft |
 | `^O` | Collapse the editor to its one-line echo bar (the draft is kept, flagged `(draft)`) |
-| `esc` | Back to the results grid (the editor stays open) |
+| `esc` | Dismiss visible completions first; press again to return to the results grid. While a query is running, cancel it and keep the previous grid |
 
 **Confirmation dialog**
 
@@ -189,6 +193,7 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | `y` | Apply the pending write / run the export |
 | `n` | Cancel |
 | `f` | Cycle export format (CSV / JSON / SQL) — export confirm only |
+| `j` / `k` · `↑` / `↓` | Scroll a long statement or detail section |
 
 **Cell inspector**
 
@@ -323,25 +328,19 @@ bun start          # run from source (the launch-arg forms from Usage work here 
 
 ```bash
 bun run typecheck   # strict type check
-bun test            # unit + five-engine adapter contracts + persistence + headless TUI integration
-bun run eval        # NL→SQL execution accuracy against the seeded DB (needs an API key; skips without one)
-bun run eval --update-baseline   # record this run as the new regression baseline
+bun test            # unit + reachable adapter contracts + persistence + headless TUI integration
+bun run test:contracts:live --down   # own all four server DBs; fail on any skipped contract
+bun run eval        # SQLite/PostgreSQL/MySQL NL→SQL matrix; unavailable targets may skip
+bun run eval:full   # release gate: require provider + all three targets
+bun run eval --update-baseline   # replace all selected dialect baselines after a fully passing run
 ```
 
-`bun run eval` is the judge for prompt, schema-context, and repair changes. It drives the real store → catalog → provider path; repair cases first obtain a real SQLite failure and invoke the same action as `^F`. Reads compare execution results; writes execute on isolated seed copies and must satisfy versioned postconditions—SQL substring matching is not a verdict. Cases live in `scripts/eval/cases.yaml`. A comparable baseline rejects any previously-passing regression or score drop. Missing/mismatched baselines do **not** waive failures: the current run must pass every case; malformed baselines fail immediately, and `--update-baseline` writes only a fully passing run. Fixture identity is a SHA-256 of its ordered schema and complete seeded rows—not a row-count proxy or unstable SQLite file bytes. Live-provider evaluation stays outside `bun test` and skips only when no API key or seed database is available; the pure gate itself is unit-tested.
+`bun run eval` is the judge for prompt, schema-context, repair and dialect changes. It drives the real store → catalog → provider path against SQLite, PostgreSQL and MySQL; repair cases first obtain a real database failure and invoke the same action as `^F`. Reads compare execution results. Writes run inside the target's real transaction, must satisfy versioned affected-row and postcondition checks, then roll back—SQL substring matching is not a verdict. Cases live in `scripts/eval/cases.yaml`; only genuine syntax differences use per-dialect gold SQL. Each dialect has its own baseline whose identity includes provider/model, dialect, and a SHA-256 of the ordered schema plus complete seeded rows. A comparable baseline rejects any previously-passing regression or score drop. Missing/mismatched baselines do **not** waive failures: the current target must pass every case; malformed baselines fail immediately, and `--update-baseline` writes only a fully passing run. Live-provider evaluation stays outside `bun test`; `eval:full` rejects a missing provider or target.
 
-The objective judge of "done" is `bun run typecheck && bun test` all green. Every data-source adapter passes **the same contract test suite** (the executable acceptance of LSP); contract tests need a reachable real database and **skip automatically when unreachable**, so a machine without Docker won't fail. To run the full contracts, start the matching containers:
+The local judge of "done" is `bun run typecheck && bun test` all green. Every data-source adapter passes a shared contract (the executable acceptance of LSP); normal tests **skip automatically when a server is unreachable**, so a machine without Docker remains usable. CI and release require stronger evidence: `test:contracts:live` starts PostgreSQL, MySQL, MongoDB and Redis from `docker-compose.test.yml`, waits for health, runs only the live contracts and fails if JUnit reports even one skip. The release script and tag workflow additionally require the complete three-dialect eval.
 
 ```bash
-# PostgreSQL
-docker run -d --name lazysql-pg -e POSTGRES_PASSWORD=lazysql \
-  -e POSTGRES_USER=lazysql -e POSTGRES_DB=lazysql -p 5432:5432 postgres:16-alpine
-# MySQL / MariaDB
-docker run -d --name lazysql-mysql -e MARIADB_ROOT_PASSWORD=lazysql -p 3306:3306 mariadb:11
-# MongoDB
-docker run -d --name lazysql-mongo -p 27017:27017 mongo:7
-# Redis
-docker run -d --name lazysql-redis -p 6379:6379 redis:7-alpine
+bun run test:contracts:live --down
 ```
 
 Contributors: please read **[CLAUDE.md](CLAUDE.md)** (working rules: layering, naming, commit conventions) and **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** first. Commits follow Conventional Commits (enforced by `.githooks` + commitlint); on `bun install`, the `prepare` script points `core.hooksPath` at `.githooks`.

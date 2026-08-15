@@ -94,8 +94,20 @@ export class PgDriver implements SqlDriver {
     }
   }
 
-  async run(text: string, params: ReadonlyArray<unknown>): Promise<RawResult> {
-    return toRaw(await this.require().unsafe(text, [...params] as never[]).values());
+  async run(
+    text: string,
+    params: ReadonlyArray<unknown>,
+    signal?: AbortSignal,
+  ): Promise<RawResult> {
+    if (signal?.aborted) throw new Error('operation aborted');
+    const query = this.require().unsafe(text, [...params] as never[]).values();
+    const cancel = (): void => query.cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      return toRaw(await query);
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
   }
 
   async transaction<T>(fn: (run: RunFn) => Promise<T>): Promise<T> {

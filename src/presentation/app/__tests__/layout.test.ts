@@ -40,15 +40,16 @@ test('the results body is the grid body plus exactly the grid chrome, at any siz
   for (const rows of [6, 24, 40, 120]) {
     const l = computeLayout(100, rows, true);
     // The DDL view fills resultsBodyRows; the grid carves GRID_CHROME_ROWS off it.
-    expect(l.resultsBodyRows).toBe(l.gridBodyRows + GRID_CHROME_ROWS);
+    expect(l.gridBodyRows).toBe(Math.max(0, l.resultsBodyRows - GRID_CHROME_ROWS));
   }
 });
 
 test('computeLayout floors every pane dimension so a tiny terminal never goes negative', () => {
   const tiny = computeLayout(10, 6, true);
-  expect(tiny.viewportCols).toBeGreaterThanOrEqual(24);
-  expect(tiny.gridBodyRows).toBeGreaterThanOrEqual(3);
-  expect(tiny.sidebarRows).toBeGreaterThanOrEqual(1);
+  expect(tiny.viewportCols).toBeGreaterThanOrEqual(1);
+  expect(tiny.gridBodyRows).toBeGreaterThanOrEqual(0);
+  expect(tiny.sidebarRows).toBeGreaterThanOrEqual(0);
+  expect(tiny.editorRows + tiny.resultsBodyRows + 5).toBeLessThanOrEqual(6);
 });
 
 test('computeLayout sizes the sidebar body from the column minus header/status + its chrome', () => {

@@ -66,6 +66,7 @@ test('focused grid cell uses explicit readable theme colors', async () => {
       viewportCols={40}
       focused
       onCellClick={() => {}}
+      onHeaderClick={() => {}}
     />,
     { width: 40, height: 6 },
   );
@@ -94,6 +95,7 @@ test('unfocused grid selection keeps a quiet accent foreground', async () => {
       viewportCols={40}
       focused={false}
       onCellClick={() => {}}
+      onHeaderClick={() => {}}
     />,
     { width: 40, height: 6 },
   );
@@ -126,6 +128,7 @@ test('focused query-result row uses explicit readable theme colors', async () =>
       viewportCols={50}
       focused
       onCellClick={() => {}}
+      onHeaderClick={() => {}}
     />,
     { width: 50, height: 6 },
   );
@@ -210,6 +213,9 @@ test('selected confirmation choice uses explicit readable theme colors', async (
       choice={{ label: 'format', options: ['CSV', 'JSON', 'SQL'], selected: 'JSON' }}
       termRows={20}
       termCols={70}
+      offset={0}
+      onScroll={() => {}}
+      onViewport={() => {}}
     />,
     { width: 70, height: 20 },
   );
@@ -228,6 +234,9 @@ test('danger dialog keeps keyboard focus distinct from the danger tone', async (
       choice={{ label: 'scope', options: ['ONE', 'ALL'], selected: 'ALL' }}
       termRows={20}
       termCols={70}
+      offset={0}
+      onScroll={() => {}}
+      onViewport={() => {}}
     />,
     { width: 70, height: 20 },
   );

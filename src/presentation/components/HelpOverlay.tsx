@@ -18,6 +18,7 @@ import { widestHelpDesc, type KeyGroup } from '../keymap/keymap.ts';
 import { theme } from '../theme/theme.ts';
 import { Overlay } from './Overlay.tsx';
 import { wrapByWidth } from './wrapText.ts';
+import { scrollWindow } from './scrollWindow.ts';
 
 interface Props {
   groups: KeyGroup[];
@@ -44,13 +45,13 @@ type Line =
   | { readonly kind: 'blank' };
 
 const HelpOverlayImpl = ({ groups, termRows, termCols, offset, onScroll, onViewport }: Props) => {
-  const width = Math.min(termCols - 2, PANEL_WIDTH);
+  const width = Math.max(1, Math.min(termCols - 2, PANEL_WIDTH));
 
   // On a terminal narrower than the fixed width a description would clip —
   // wrap it into indented continuation rows instead (vertical scroll is the
   // only scroll; wrapping happens BEFORE slicing so the scroll math counts
   // display rows, not logical bindings). -4 = border + paddingX.
-  const descWidth = width - 4 - KEY_COL;
+  const descWidth = Math.max(1, width - 4 - KEY_COL);
   const body: Line[] = groups.flatMap((g): Line[] => [
     { kind: 'group', text: g.title },
     ...g.bindings.flatMap((b): Line[] =>
@@ -63,12 +64,11 @@ const HelpOverlayImpl = ({ groups, termRows, termCols, offset, onScroll, onViewp
 
   // Fixed chrome: border (2) + header (title + blank = 2) + footer (1).
   const height = Math.min(termRows, body.length + 5);
-  const viewRows = height - 5;
+  const viewRows = Math.max(0, height - 5);
   const maxScroll = Math.max(0, body.length - viewRows);
   useEffect(() => onViewport(maxScroll), [onViewport, maxScroll]);
 
-  const top = Math.min(offset, maxScroll);
-  const visible = body.slice(top, top + viewRows);
+  const { top, visible } = scrollWindow(body, offset, viewRows);
   const scrollHint =
     maxScroll > 0 ? `  ·  j/k scroll (${top + 1}–${top + visible.length}/${body.length})` : '';
 

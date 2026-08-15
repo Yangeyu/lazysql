@@ -41,10 +41,10 @@ test('collapsed by default; `:` expands into the editing pane', async () => {
   await h.until((f) => f.includes('GearDB'));
 
   expect(h.frame()).toContain('SQL>'); // the echo bar
-  expect(h.frame()).not.toContain('⏎ run'); // no editing chrome while collapsed
+  expect(h.frame()).not.toContain('⏎ accept/run'); // no editing chrome while collapsed
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   h.cleanup();
 });
 
@@ -53,7 +53,7 @@ test('the gear is sticky: running a query and esc keep the pane open; ^O closes 
   await h.until((f) => f.includes('GearDB'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT id FROM t ORDER BY id');
   h.enter();
   await h.until((f) => f.includes('2 rows'));
@@ -62,7 +62,7 @@ test('the gear is sticky: running a query and esc keep the pane open; ^O closes 
   expect(h.frame()).toContain('⏎ run');
 
   h.ctrl('o'); // collapse from the grid
-  await h.until((f) => !f.includes('⏎ run'));
+  await h.until((f) => !f.includes('⏎ accept/run'));
   // The echo bar reports the statement behind the grid — the executed query.
   expect(h.frame()).toContain('SQL> SELECT id FROM t ORDER BY id');
 
@@ -76,7 +76,7 @@ test('collapsing from inside the editor keeps the draft and flags it in the bar'
   await h.until((f) => f.includes('GearDB'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 1 + 1');
 
   h.ctrl('o'); // collapse while composing — focus must land in the grid
@@ -93,7 +93,7 @@ test('collapse-expand keeps the caret: typing resumes where the draft was left',
   await h.until((f) => f.includes('GearDB'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 12345');
   h.arrow('left');
   h.arrow('left');
@@ -102,7 +102,7 @@ test('collapse-expand keeps the caret: typing resumes where the draft was left',
   h.ctrl('o');
   await h.until((f) => f.includes('(draft)'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.flush();
 
   // The widget survives the gear flip (display:none, not unmount), so the
@@ -117,14 +117,16 @@ test('completion follows the caret when editing in the middle of SQL', async () 
   await h.until((f) => f.includes('GearDB'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type("SELECT '中文'  t");
   h.arrow('left');
   h.arrow('left');
   await h.type('FRO');
-  await h.until((f) => f.includes('⇥ FROM'));
+  await h.until((f) => f.includes('FROM'));
 
   h.tab();
+  expect(h.frame()).toContain("SELECT '中文' FRO t");
+  h.enter();
   await h.until((f) => f.includes("SELECT '中文' FROM t"));
   h.cleanup();
 });

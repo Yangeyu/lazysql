@@ -1,6 +1,6 @@
 # ADR 0010：SQL 编辑器改用原生 `<textarea>`（多行 + 滚动，取代 0008 的「单行」取舍）
 
-- 状态：已接受（代价 3「定高 10 行」被 ADR 0013 修订为两档定高）
+- 状态：已接受（代价 3「定高 10 行」被 ADR 0013 修订为两档定高；提交/补全键位被 ADR 0019 修订）
 - 日期：2026-06-30
 - 关联：ADR 0003（OpenTUI）、ADR 0008（原生输入 widget）——本 ADR **取代 0008「代价 1：SQL 编辑器变单行」那一条**，其余 0008 决策不变。
 
@@ -40,15 +40,16 @@ SQL 编辑器从 `<input>` 迁到原生 `<textarea>`（`wrapMode="word"`），�
 
 ### 3. 键位（对照 OpenTUI 0.4.2 实测默认表）
 
-- **Enter = 运行**:经 `keyBindings` 把默认 `return→newline` 盖成 `return→submit`（`onSubmit`→`executeQuery`）,
-  保住 0008 起就有的「⏎ 运行」契约与既有测试/习惯。
+- **Enter = 提交当前交互**:经 `keyBindings` 把默认 `return→newline` 盖成 `return→submit`；`onSubmit` 统一进入
+  `submitEditor`，候选可见时接受当前候选，无候选时才执行 SQL。这样补全确认与运行共用一个明确的两阶段边界。
 - **Shift+Enter = 换行**:加 `{name:'return', shift:true, action:'newline'}`。仅 kitty 键盘协议终端能区分
   Shift+Enter 与 Enter(`parseKittyKeyboard` 解 `\x1b[13;2u` 为 `{name:'return',shift:true}`);老终端两者都发
-  `\r` → 退化为「运行」(敲不出硬换行,不致命)。默认保留的 `⌥+Enter→submit` 是无害兜底。
+  `\r` → 退化为「提交」(敲不出硬换行,不致命)。默认保留的 `⌥+Enter→submit` 是无害兜底。
 - **历史 `↑/↓` → `^P/^N`**:多行里 `↑/↓` 归 textarea 光标移动(其默认绑定),与历史冲突,故历史迁到
   `^P/^N`(textarea 默认不占,经全局 `dispatchKey` 触发)。
-- **`^T` 切换补全**:schema 补全可开关(`completionsOn`);关时不算不显,`Tab` 退化为切面板。
-- `Tab`(接受补全/切面板)、`esc`(→grid)、`^G`(NL)、`^C`(清空/退出) 不变。
+- **`^T` 切换补全**:schema 补全可开关(`completionsOn`);关时不算不显,Tab/Shift+Tab 退化为切面板。
+- **Tab/Shift+Tab = 选择候选**:有候选时只移动选择，不改 SQL；Enter 明确确认。无候选时保留面板切换。
+- `esc` 在候选可见时先关闭候选，再次按下才回到 grid；`^G`(NL)、`^C`(清空/退出) 不变。
 
 ## 代价 / 边界（记录在案）
 
@@ -60,4 +61,4 @@ SQL 编辑器从 `<input>` 迁到原生 `<textarea>`（`wrapMode="word"`），�
 ## 结论
 
 SQL 编辑回归多行原生 `<textarea>`:软换行 + 滚动 + 选区 + 撤销由内核提供,ask 块钉住,补全可开关且仍 schema 感知,
-`⏎ 运行` 契约不变。domain / application 一行未改。0008 的「单行」取舍就此退役。
+`⏎` 在候选与执行之间形成两阶段提交。domain / application 一行未改。0008 的「单行」取舍就此退役。

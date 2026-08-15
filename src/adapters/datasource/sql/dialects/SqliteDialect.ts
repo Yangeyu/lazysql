@@ -47,6 +47,9 @@ const col = (raw: RawResult, name: string): number =>
 
 export class SqliteDialect implements Dialect {
   readonly id = 'sqlite';
+  readonly completionKeywords = [
+    'PRAGMA', 'GLOB', 'WITHOUT', 'ROWID', 'AUTOINCREMENT', 'REPLACE',
+  ];
 
   listObjectsQuery(): Query {
     // sqlite_master already carries every object kind in one table; `sql IS NULL`

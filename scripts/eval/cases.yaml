@@ -1,14 +1,18 @@
 # Each case isolates one demand. `generate` submits an NL prompt; `repair`
 # executes the rejected statement and drives the same explicit repair action as
 # ^F. The checked-in baseline is replaceable only by a fully passing run.
-version: 3
+version: 4
+targets: [sqlite, postgres, mysql]
 cases:
   - id: filter-equality
     kind: generate
     probes: single table, equality filter, count
     level: easy
     nl: 有多少个未激活的用户？
-    expected: SELECT count(*) AS c FROM users WHERE active = 0
+    expected:
+      sqlite: SELECT count(*) AS c FROM users WHERE active = 0
+      postgres: SELECT count(*) AS c FROM users WHERE active = FALSE
+      mysql: SELECT count(*) AS c FROM users WHERE active = FALSE
   - id: paid-orders
     kind: generate
     probes: value-level knowledge — an undeclared status vocabulary
@@ -68,6 +72,15 @@ cases:
     level: hard
     nl: 有多少笔订单的金额高于所有订单的平均金额？
     expected: SELECT count(*) AS c FROM orders WHERE amount > (SELECT avg(amount) FROM orders)
+  - id: monthly-orders
+    kind: generate
+    probes: dialect-specific date formatting over the same logical column
+    level: medium
+    nl: 按月份统计订单数量，月份显示为 YYYY-MM，按月份升序
+    expected:
+      sqlite: SELECT strftime('%Y-%m', placed_at) AS month, count(*) AS c FROM orders GROUP BY month ORDER BY month
+      postgres: SELECT to_char(placed_at, 'YYYY-MM') AS month, count(*) AS c FROM orders GROUP BY month ORDER BY month
+      mysql: SELECT date_format(placed_at, '%Y-%m') AS month, count(*) AS c FROM orders GROUP BY month ORDER BY month
   - id: join-sum-max
     kind: generate
     probes: inner join + SUM + strict maximum
@@ -109,7 +122,7 @@ cases:
     kind: generate
     probes: write path — resolving a foreign key by lookup, not by invention
     level: hard
-    nl: 给邮箱是 user1@example.com 的用户新增一笔金额 100 的待处理订单
+    nl: 给邮箱是 user1@example.com 的用户新增一笔金额 100、状态为 pending 的订单
     expected: ''
     writeAssertion:
       query: >

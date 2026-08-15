@@ -39,6 +39,8 @@ interface Props {
   /** A grid cell was clicked: the row, plus the column when a specific cell was
    *  hit (omitted for a click on the row gutter, which selects the row only). */
   onCellClick: (row: number, col?: number) => void;
+  /** A visible column header was clicked. */
+  onHeaderClick: (col: number) => void;
 }
 
 /** Per-column cap and the inter-column separator (display width 3). */
@@ -231,6 +233,7 @@ const DataGridImpl = ({
   viewportCols,
   focused,
   onCellClick,
+  onHeaderClick,
 }: Props) => {
   if (loading) return <text fg={theme.yellow}>Loading…</text>;
   if (!hasTable)
@@ -287,6 +290,11 @@ const DataGridImpl = ({
           bold: true,
         })),
         false,
+        function (this: { x: number }, event: MouseEvent) {
+          event.stopPropagation();
+          const col = columnAtX(event.x - this.x, widths, start, win.length);
+          if (col !== null) onHeaderClick(col);
+        },
       )}
       <text fg={theme.border} wrapMode="none">
         {'─'.repeat(ruleWidth)}

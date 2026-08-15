@@ -164,6 +164,8 @@ test('no omission line when everything was sent', () => {
 test('the system prompt explains the column notation and asks for assumptions', () => {
   const s = buildSystemPrompt(base);
   expect(s).toContain('the only values an enum column accepts');
+  expect(s).toContain('do not translate a stored');
+  expect(s).toContain('conventional lowercase English');
   expect(s).toContain('resolved with a subquery rather'); // no invented FK literals
   expect(s).toContain('Explain what you ASSUMED');
 });

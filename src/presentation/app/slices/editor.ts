@@ -13,6 +13,7 @@ import {
   asDdlScriptable,
   asIntrospectable,
   asRelationIntrospectable,
+  asSqlVocabulary,
   type DataSource,
 } from '../../../domain/datasource/DataSource.ts';
 import { columnsOf, objectRefKey, sectionsFor } from '../../../domain/datasource/schema.ts';
@@ -31,7 +32,7 @@ import type {
 } from '../../../application/ports/SqlGenerator.ts';
 import type { QueryHistoryStore } from '../../../application/ports/QueryHistoryStore.ts';
 import { complete } from '../../completion/sqlCompleter.ts';
-import type { SchemaCatalog } from '../../completion/sqlCompleter.ts';
+import type { CompletionCandidate, SchemaCatalog } from '../../completion/sqlCompleter.ts';
 import { dialectLabel } from '../../tree/tree.ts';
 
 /** How many recent statements the SQL editor history keeps, per connection. */
@@ -338,10 +339,14 @@ export type EditorActions = Pick<
   AppState,
   | 'setQuery'
   | 'toggleCompletions'
+  | 'submitEditor'
   | 'executeQuery'
+  | 'cancelQuery'
   | 'refreshQuery'
   | 'historyPrev'
   | 'historyNext'
+  | 'moveCompletion'
+  | 'dismissCompletions'
   | 'acceptCompletion'
   | 'beginNl'
   | 'cancelAssistant'
@@ -360,6 +365,46 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   // Request ownership stays at the presentation boundary that starts/cancels it.
   // The signal crosses the port; the controller itself never leaks into state.
   let generationAbort: AbortController | null = null;
+  let queryAbort: AbortController | null = null;
+  let queryEpoch = 0;
+
+  interface QueryRequest {
+    readonly controller: AbortController;
+    readonly epoch: number;
+  }
+
+  const beginQuery = (
+    statement: string,
+    kind: 'execute' | 'refresh',
+  ): QueryRequest => {
+    queryAbort?.abort();
+    const controller = new AbortController();
+    const request = { controller, epoch: ++queryEpoch };
+    queryAbort = controller;
+    set({
+      mode: 'querying',
+      queryActivity: { kind, statement, startedAt: Date.now() },
+      notice: null,
+    });
+    return request;
+  };
+
+  const settleQuery = (request: QueryRequest): boolean => {
+    if (queryAbort !== request.controller || queryEpoch !== request.epoch) return false;
+    queryAbort = null;
+    return true;
+  };
+
+  const cancelQuery = (): void => {
+    const controller = queryAbort;
+    if (!controller) return;
+    queryAbort = null;
+    queryEpoch += 1;
+    controller.abort();
+    if (get().mode === 'querying') {
+      set({ mode: 'normal', queryActivity: null, notice: 'query cancelled' });
+    }
+  };
 
   /** Every programmatic draft replacement invalidates the prior execution
    *  failure. Keeping this projection local makes history, completion, AI and
@@ -367,7 +412,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   const draftReplacement = (
     text: string,
     caret = text.length,
-    completions: string[] = [],
+    completions: CompletionCandidate[] = [],
   ): Pick<
     AppState,
     | 'queryText'
@@ -377,6 +422,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     | 'assistantKind'
     | 'queryFailure'
     | 'completions'
+    | 'completionIndex'
   > => ({
     queryText: text,
     editorCaret: caret,
@@ -385,6 +431,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     assistantKind: null,
     queryFailure: null,
     completions,
+    completionIndex: 0,
   });
 
   /** Run the editor's SQL and take over the shared grid with the result. The
@@ -394,11 +441,14 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     const active = source();
     if (!active) return;
     const { history } = get();
-    set({ loading: true, assistantError: null, queryFailure: null, notice: null });
-    const r = await runQuery(active, text);
+    const request = beginQuery(text, 'execute');
+    set({ assistantError: null, queryFailure: null });
+    const r = await runQuery(active, text, request.controller.signal);
+    if (!settleQuery(request)) return;
     if (!r.ok) {
       set({
-        loading: false,
+        mode: 'normal',
+        queryActivity: null,
         queryFailure: { statement: text, databaseError: r.error.message },
         queryElapsedMs: null,
       });
@@ -409,6 +459,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       if (cascade) {
         set({
           mode: 'confirm',
+          queryActivity: null,
           focus: 'grid',
           pending: {
             // A type's dependents are columns in live tables, not standalone
@@ -434,7 +485,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     // The browsed table is dropped (current=null) so its row ops can't fire
     // on a query result; re-selecting it in the sidebar returns to browse.
     set({
-      loading: false,
+      mode: 'normal',
+      queryActivity: null,
       surface: 'query',
       current: null,
       pkColumns: [],
@@ -467,8 +519,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
    *  even before the catalog loads (it may still be null); schema/table/column
    *  candidates join in once it is built — so typing a DROP/SELECT is never dead
    *  while introspecting. */
-  const completionsFor = (text: string, caret: number): string[] =>
-    complete(text, get().catalog, caret).candidates;
+  const completionsFor = (text: string, caret: number): CompletionCandidate[] =>
+    [...complete(text, get().catalog, caret).candidates];
 
   /** Build the schema/table/column catalog once — it feeds both schema-aware
    *  completion and the NL→SQL schema context. Schema + table names come from
@@ -544,6 +596,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
 
       set({
         catalog: {
+          keywords: [...(asSqlVocabulary(active)?.completionKeywords() ?? [])],
           schemas,
           tables,
           tablesBySchema,
@@ -638,7 +691,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const completions = get().completionsOn ? completionsFor(value, c) : [];
       set(changed
         ? { ...draftReplacement(value, c, completions), historyIndex: null }
-        : { queryText: value, editorCaret: c, completions });
+        : { queryText: value, editorCaret: c, completions, completionIndex: 0 });
     },
 
     toggleCompletions: () => {
@@ -647,7 +700,17 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       set({
         completionsOn: on,
         completions: on ? completionsFor(queryText, editorCaret) : [],
+        completionIndex: 0,
       });
+    },
+
+    submitEditor: () => {
+      const { completionsOn, completions } = get();
+      if (completionsOn && completions.length > 0) {
+        get().acceptCompletion();
+        return;
+      }
+      void get().executeQuery();
     },
 
     executeQuery: async () => {
@@ -686,17 +749,28 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         set({ notice: 'refresh would re-run this statement — press ⏎ in the editor instead' });
         return;
       }
-      set({ loading: true, error: null, notice: null });
-      const r = await runQuery(active, statement);
+      const request = beginQuery(statement, 'refresh');
+      set({ error: null });
+      const r = await runQuery(active, statement, request.controller.signal);
+      if (!settleQuery(request)) return;
       // The user may have navigated away (or run new SQL) while this was in
       // flight — a stale result must not overwrite the newer surface's grid.
-      if (get().surface !== 'query' || get().statement !== statement) return;
+      if (get().surface !== 'query' || get().statement !== statement) {
+        set({ mode: 'normal', queryActivity: null });
+        return;
+      }
       if (!r.ok) {
-        set({ loading: false, status: 'error', error: fromError(r.error) });
+        set({
+          mode: 'normal',
+          queryActivity: null,
+          status: 'error',
+          error: fromError(r.error),
+        });
         return;
       }
       set((s) => ({
-        loading: false,
+        mode: 'normal',
+        queryActivity: null,
         result: r.value.result,
         total: r.value.result.rows.length,
         queryElapsedMs: r.value.elapsedMs,
@@ -704,6 +778,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         gridCol: Math.min(s.gridCol, Math.max(0, r.value.result.columns.length - 1)),
       }));
     },
+
+    cancelQuery,
 
     historyPrev: () => {
       const { history, historyIndex } = get();
@@ -728,16 +804,28 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       set({ ...draftReplacement(text), historyIndex: idx });
     },
 
-    acceptCompletion: () => {
-      const { queryText, editorCaret, completions } = get();
-      const top = completions[0];
-      if (!top) return;
+    moveCompletion: (delta) => {
+      set((s) => ({
+        completionIndex: s.completions.length === 0
+          ? 0
+          : (s.completionIndex + delta + s.completions.length) % s.completions.length,
+      }));
+    },
+
+    dismissCompletions: () => {
+      set({ completions: [], completionIndex: 0 });
+    },
+
+    acceptCompletion: (index) => {
+      const { queryText, editorCaret, completions, completionIndex } = get();
+      const candidate = completions[index ?? completionIndex];
+      if (!candidate) return;
       // Replace the partial identifier ending AT the caret, leaving the rest of
       // the (possibly multi-line) text untouched; seat the caret after the word.
       const head = queryText.slice(0, editorCaret);
       const tail = queryText.slice(editorCaret);
       const word = head.match(/[A-Za-z_][A-Za-z0-9_]*$/)?.[0] ?? '';
-      const newHead = head.slice(0, head.length - word.length) + top;
+      const newHead = head.slice(0, head.length - word.length) + candidate.value;
       const next = newHead + tail;
       set(draftReplacement(next, newHead.length, completionsFor(next, newHead.length)));
     },

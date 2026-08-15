@@ -56,6 +56,47 @@ test('the ? help floats over the workbench — the sidebar tree stays visible', 
   h.cleanup();
 });
 
+test('F1 action search filters the live command registry above the workbench', async () => {
+  const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
+    width: 120,
+    height: 24,
+  });
+  await h.until((frame) => frame.includes('widgets'));
+
+  h.press('F1');
+  await h.until((frame) => frame.includes('Actions'));
+  expect(h.frame()).toContain('Reload connections and re-read the object tree');
+  await h.type('saved password');
+  await h.until((frame) => frame.includes('Remove the selected connection'));
+  expect(h.frame()).not.toContain('Switch connection');
+
+  h.esc();
+  await h.until((frame) => !frame.includes('Actions'));
+  expect(h.frame()).toContain('CONNECTIONS');
+  h.cleanup();
+});
+
+test('typing in F1 action search does not leak into the focused SQL editor', async () => {
+  const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
+    width: 120,
+    height: 24,
+  });
+  await h.until((frame) => frame.includes('widgets'));
+
+  h.press(':');
+  await h.until((frame) => frame.includes('⏎ accept/run'));
+  await h.type('SEL');
+  h.press('F1');
+  await h.until((frame) => frame.includes('Actions'));
+  await h.type('candidate');
+  h.esc();
+  await h.until((frame) => !frame.includes('Actions'));
+
+  expect(h.frame()).toContain('SEL');
+  expect(h.frame()).not.toContain('SELcandidate');
+  h.cleanup();
+});
+
 test('the ? help widens to fit long descriptions and scrolls on overflow', async () => {
   const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
     width: 120,
@@ -90,6 +131,19 @@ test('on a narrow terminal the ? help wraps long descriptions instead of clippin
   // The tail of the longest description survives on a continuation row —
   // clipping would have cut it at the panel edge.
   expect(h.frame()).toContain('else this one');
+  h.cleanup();
+});
+
+test('the workbench and action overlay stay bounded on a narrow terminal', async () => {
+  const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
+    width: 40,
+    height: 12,
+  });
+  await h.until((frame) => frame.includes('TestDB'));
+  expect(h.frame().split('\n').every((line) => line.length <= 40)).toBe(true);
+  h.press('F1');
+  await h.until((frame) => frame.includes('Actions'));
+  expect(h.frame().split('\n').every((line) => line.length <= 40)).toBe(true);
   h.cleanup();
 });
 

@@ -20,6 +20,8 @@ import type { RawResult } from './Driver.ts';
 
 export interface Dialect {
   readonly id: string;
+  /** Words meaningful in this dialect beyond the shared SQL vocabulary. */
+  readonly completionKeywords: readonly string[];
 
   /** Query listing browsable objects (tables/views). */
   listObjectsQuery(): Query;

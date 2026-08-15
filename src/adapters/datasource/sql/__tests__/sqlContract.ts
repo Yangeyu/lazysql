@@ -34,6 +34,7 @@ import {
   asQueryable,
   asRelationIntrospectable,
   asRowEditable,
+  asSqlVocabulary,
 } from '../../../../domain/datasource/DataSource.ts';
 import type { ObjectRef } from '../../../../domain/datasource/schema.ts';
 import { columnsOf, objectRefKey } from '../../../../domain/datasource/schema.ts';
@@ -70,13 +71,20 @@ export const runSqlContract = (e: SqlContractEngine): void => {
 
   // ── capabilities & catalog ────────────────────────────────────────────────
 
-  t('declares Query/SchemaIntrospect/Browse/RowEdit/Transaction', () => {
+  t('declares Query/SqlVocabulary/SchemaIntrospect/Browse/RowEdit/Transaction', () => {
     const caps = src().capabilities();
     expect(caps.has(Capability.Query)).toBe(true);
+    expect(caps.has(Capability.SqlVocabulary)).toBe(true);
     expect(caps.has(Capability.SchemaIntrospect)).toBe(true);
     expect(caps.has(Capability.Browse)).toBe(true);
     expect(caps.has(Capability.RowEdit)).toBe(true);
     expect(caps.has(Capability.Transaction)).toBe(true);
+  });
+
+  t('supplies dialect completion words through the source capability', () => {
+    const vocabulary = asSqlVocabulary(src());
+    expect(vocabulary).not.toBeNull();
+    expect(vocabulary?.completionKeywords().length).toBeGreaterThan(0);
   });
 
   t('describeAll, where supported, agrees exactly with per-object describe', async () => {

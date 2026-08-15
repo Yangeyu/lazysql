@@ -56,7 +56,7 @@ test('pretty-prints a JSON cell with column + type header', async () => {
   expect(frame).toContain('meta'); // column
   expect(frame).toContain('json'); // detected type
   expect(frame).toContain('"k": "v"'); // structured formatting
-  expect(frame).toContain('q/esc/⏎ close'); // keymap-generated view footer
+  expect(frame).toContain('esc close cell'); // keymap-generated view footer
   h.cleanup();
 });
 
@@ -75,7 +75,7 @@ test('windows a tall value and shows a "more" indicator', async () => {
   h.cleanup();
 });
 
-test('the panel is a FIXED size — scrolling does not change its geometry', async () => {
+test('the panel geometry stays stable while the same value scrolls', async () => {
   const value = Array.from({ length: 50 }, (_, i) => `line-${i}`).join('\n');
   const cell = (offset: number) => (
     <CellView column="body" value={value} offset={offset} mode="view" hints={viewHints} termRows={20} termCols={50} onScroll={() => {}} onEditSubmit={() => {}} />

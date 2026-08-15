@@ -67,6 +67,9 @@ const col = (raw: RawResult, name: string): number =>
 
 export class MySqlDialect implements Dialect {
   readonly id = 'mysql';
+  readonly completionKeywords = [
+    'AUTO_INCREMENT', 'SHOW', 'DESCRIBE', 'REPLACE', 'DUPLICATE', 'UNSIGNED',
+  ];
 
   listObjectsQuery(): Query {
     // Uniform (ns, name, kind) across the current database's catalogs. Indexes

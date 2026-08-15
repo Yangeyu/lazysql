@@ -10,19 +10,20 @@
  *   - after CREATE/DROP/ALTER → object kinds (TABLE/VIEW/INDEX…) + table names
  *   - after SELECT/WHERE/AND/ON/, → columns of the referenced tables + keywords
  *   - at the start of a statement → leading verbs (SELECT/INSERT/CREATE/DROP…)
- *   - otherwise → keywords + table names
+ *   - otherwise, while an identifier is being typed → keywords + table names
  *
  * Keyword completion does NOT need a catalog: pass `null` (e.g. before schema
  * introspection finishes) and keywords still complete; schema/table/column
  * candidates join in once the catalog is available. The vocabulary is
- * ANSI/standard SQL so it serves every dialect; dialect-specific words
- * (RETURNING, ILIKE, AUTO_INCREMENT, PRAGMA…) are a planned extension that will
- * flow in from the `Dialect` strategy — see docs/ARCHITECTURE.md §4.3.
+ * shared ANSI/standard SQL set; dialect-specific words flow through the optional
+ * SqlVocabulary capability backed by the active Dialect strategy.
  */
 
 import type { ColumnDef, Relation } from '../../domain/datasource/schema.ts';
 
 export interface SchemaCatalog {
+  /** Dialect words supplied by the source's SqlVocabulary capability. */
+  readonly keywords?: readonly string[];
   /** Schema/namespace names (e.g. public, mastra). Empty for schemaless sources. */
   readonly schemas: string[];
   /** Every table name (bare), across schemas — for unqualified completion. */
@@ -48,7 +49,19 @@ export interface SchemaCatalog {
 export interface Completion {
   /** The partial identifier under the cursor (may be empty). */
   readonly word: string;
-  readonly candidates: string[];
+  readonly candidates: readonly CompletionCandidate[];
+}
+
+export type CompletionKind = 'keyword' | 'schema' | 'table' | 'column';
+
+export interface CompletionCandidate {
+  readonly value: string;
+  readonly kind: CompletionKind;
+}
+
+interface CandidateGroup {
+  readonly kind: CompletionKind;
+  readonly values: readonly string[];
 }
 
 // ── vocabulary (grouped for maintenance; the union is what gets ranked) ──
@@ -143,39 +156,51 @@ const qualifiedCandidates = (
   path: string,
   text: string,
   cat: SchemaCatalog,
-): string[] => {
+): CandidateGroup => {
   // `schema.table.` (the path itself is dotted) → that relation's columns.
   if (path.includes('.')) {
     const key = columnKeyFor(path, cat.columnsByTable);
-    return key ? columnNames(cat, key) : [];
+    return { kind: 'column', values: key ? columnNames(cat, key) : [] };
   }
   // A bare qualifier is a schema, a table, or an alias — tried in that order.
   const schemaHit = cat.schemas.find((s) => s.toLowerCase() === path.toLowerCase());
-  if (schemaHit) return cat.tablesBySchema[schemaHit] ?? [];
-  if (cat.columnsByTable[path]) return columnNames(cat, path);
+  if (schemaHit) return { kind: 'table', values: cat.tablesBySchema[schemaHit] ?? [] };
+  if (cat.columnsByTable[path]) return { kind: 'column', values: columnNames(cat, path) };
   const aliased = fromRelations(text, cat.columnsByTable).find(
     (r) => r.alias?.toLowerCase() === path.toLowerCase(),
   );
-  return aliased ? columnNames(cat, aliased.key) : [];
+  return { kind: 'column', values: aliased ? columnNames(cat, aliased.key) : [] };
 };
 
-const finish = (word: string, groups: string[][]): Completion => {
+const finish = (word: string, groups: readonly CandidateGroup[]): Completion => {
   const prefix = word.toLowerCase();
-  const rank = (list: string[]): string[] => {
+  const rank = (group: CandidateGroup): CompletionCandidate[] => {
+    const list = group.values;
     const sorted = [...new Set(list)].sort((a, b) =>
       a.toLowerCase().localeCompare(b.toLowerCase()),
     );
-    return prefix
+    const values = prefix
       ? sorted.filter(
           (c) => c.toLowerCase().startsWith(prefix) && c.toLowerCase() !== prefix,
         )
       : sorted;
+    return values.map((value) => ({ value, kind: group.kind }));
   };
   const candidates = groups.flatMap(rank);
-  return { word, candidates: [...new Set(candidates)].slice(0, 8) };
+  const seen = new Set<string>();
+  return {
+    word,
+    candidates: candidates.filter((candidate) => {
+      const key = candidate.value.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 8),
+  };
 };
 
 const EMPTY: SchemaCatalog = {
+  keywords: [],
   schemas: [],
   tables: [],
   tablesBySchema: {},
@@ -210,23 +235,58 @@ export const complete = (
   const tokens = before.toUpperCase().match(TOKEN) ?? [];
   const last = tokens[tokens.length - 1];
 
-  let groups: string[][];
+  const keywordGroup: CandidateGroup = {
+    kind: 'keyword',
+    values: [...KEYWORDS, ...(cat.keywords ?? [])],
+  };
+  const trailingContext = head
+    .match(/([A-Za-z_][A-Za-z0-9_]*|[(),])\s*$/)?.[1]
+    ?.toUpperCase();
+  const explicitEmptyPrefixContext = trailingContext !== undefined && (
+    SCHEMA_CTX.has(trailingContext)
+    || TABLE_CTX.has(trailingContext)
+    || DDL_OBJECT_CTX.has(trailingContext)
+    || COLUMN_CTX.has(trailingContext)
+    || trailingContext === ','
+    || trailingContext === '('
+  );
+  // Empty-prefix lists are useful only where the preceding SQL token explicitly
+  // asks for a relation/column/object (and on a truly blank editor). After a
+  // value, number, closing paren, or terminator, a generic keyword list is not a
+  // completion — it masks the fact that Enter should execute the finished SQL.
+  if (word === '' && head.trim() !== '' && !explicitEmptyPrefixContext) {
+    return { word, candidates: [] };
+  }
+  let groups: CandidateGroup[];
   if (last && SCHEMA_CTX.has(last)) {
-    groups = [cat.schemas];
+    groups = [{ kind: 'schema', values: cat.schemas }];
   } else if (last && TABLE_CTX.has(last)) {
     // A table OR a schema can follow FROM/JOIN/… — offer both.
-    groups = [cat.tables, cat.schemas];
+    groups = [
+      { kind: 'table', values: cat.tables },
+      { kind: 'schema', values: cat.schemas },
+    ];
   } else if (last && DDL_OBJECT_CTX.has(last)) {
-    groups = [OBJECT_KINDS, cat.tables];
+    groups = [
+      { kind: 'keyword', values: OBJECT_KINDS },
+      { kind: 'table', values: cat.tables },
+    ];
   } else if (last && (COLUMN_CTX.has(last) || last === ',' || last === '(')) {
     const rels = fromRelations(text, cat.columnsByTable);
     const scope = rels.length > 0 ? rels.map((r) => r.key) : cat.tables;
-    groups = [scope.flatMap((k) => columnNames(cat, k)), KEYWORDS];
+    groups = [
+      { kind: 'column', values: scope.flatMap((k) => columnNames(cat, k)) },
+      keywordGroup,
+    ];
   } else if (tokens.length === 0) {
     // Start of a statement: lead with the verbs a query can open with.
-    groups = [LEADING, KEYWORDS, cat.tables];
+    groups = [
+      { kind: 'keyword', values: LEADING },
+      keywordGroup,
+      { kind: 'table', values: cat.tables },
+    ];
   } else {
-    groups = [KEYWORDS, cat.tables];
+    groups = [keywordGroup, { kind: 'table', values: cat.tables }];
   }
   return finish(word, groups);
 };

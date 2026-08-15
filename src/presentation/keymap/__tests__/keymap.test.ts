@@ -1,5 +1,5 @@
 import { test, expect, mock } from 'bun:test';
-import { deriveContext, footerHints, helpGroups, dispatchKey } from '../keymap.ts';
+import { actionEntries, deriveContext, footerHints, helpGroups, dispatchKey } from '../keymap.ts';
 import type { ContextInput } from '../keymap.ts';
 import type { AppState } from '../../app/store.ts';
 
@@ -26,6 +26,7 @@ test('deriveContext ranks the input modes above pane focus', () => {
   expect(deriveContext({ ...base, mode: 'confirm' })).toBe('confirm');
   expect(deriveContext({ ...base, mode: 'nl', focus: 'editor' })).toBe('nl');
   expect(deriveContext({ ...base, mode: 'generating', focus: 'editor' })).toBe('generating');
+  expect(deriveContext({ ...base, mode: 'querying', focus: 'editor' })).toBe('querying');
 });
 
 test('deriveContext falls back to plain pane focus', () => {
@@ -58,12 +59,12 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
   expect(footerHints('editor', flags)).not.toContain('quit');
 });
 
-test('footerHints pins q quit · ? help at the end of a nav context', () => {
+test('footerHints pins q quit · ? help · F1 actions at the end of a nav context', () => {
   const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   const bar = footerHints('sidebar', flags);
   expect(bar).toContain('quit');
   expect(bar).toContain('help');
-  expect(bar.trimEnd().endsWith('? help')).toBe(true);
+  expect(bar.trimEnd().endsWith('? help · F1 actions')).toBe(true);
   // A short, no-primary context falls back to showing its own keys (unchanged).
   expect(footerHints('exporting', flags)).toContain('cancel');
   expect(footerHints('generating', flags)).toContain('cancel');
@@ -79,11 +80,12 @@ test('footerHints leads with the action that reopens dismissed error details', (
 // ── dispatchKey: behaviour now comes from the same table ──
 
 const key = (over: Record<string, unknown> = {}) =>
-  ({ name: '', ctrl: false, meta: false, option: false, sequence: '', ...over }) as never;
+  ({ name: '', ctrl: false, shift: false, meta: false, option: false, sequence: '', preventDefault: mock(() => {}), ...over }) as never;
 
 const stub = (over: Partial<AppState> = {}): AppState =>
   ({
     helpOpen: false,
+    actionPalette: null,
     queryable: true,
     nlAvailable: true,
     error: null,
@@ -93,6 +95,7 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     focus: 'grid',
     surface: 'browse',
     mainTab: 'data',
+    filterReturnPoint: null,
     completions: [],
     queryText: '',
     queryFailure: null,
@@ -101,6 +104,11 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     toggleMainTab: mock(() => {}),
     focusPane: mock(() => {}),
     setQuery: mock(() => {}),
+    openActions: mock(() => {}),
+    closeActions: mock(() => {}),
+    setActionQuery: mock(() => {}),
+    moveAction: mock(() => {}),
+    scrollDialog: mock(() => {}),
     ...over,
   }) as unknown as AppState;
 
@@ -132,6 +140,59 @@ test('dispatchKey: a grid key runs its bound action', () => {
   const s = stub();
   dispatchKey(s, key({ name: 'j', sequence: 'j' }), env());
   expect(s.gridDown).toHaveBeenCalledTimes(1);
+});
+
+test('F1 opens action search even while a text context owns ordinary keys', () => {
+  const s = stub({ focus: 'editor' });
+
+  dispatchKey(s, key({ name: 'f1' }), env());
+
+  expect(s.openActions).toHaveBeenCalledTimes(1);
+});
+
+test('action search is derived from runnable keymap rows and filters all fields', () => {
+  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+
+  expect(actionEntries('grid', flags, 'clipboard').map((entry) => entry.label)).toEqual(['copy']);
+  expect(actionEntries('grid', flags, 'switch picker').map((entry) => entry.label)).toEqual(['conn']);
+  expect(actionEntries('grid', flags, 'not-a-command')).toEqual([]);
+  expect(actionEntries('grid', flags, 'move row')).toEqual([]);
+  expect(actionEntries('editor', flags, 'selected completion').map((entry) => entry.label)).toEqual(['accept/run']);
+});
+
+test('the action palette owns typing and runs its selected command on enter', () => {
+  const closeActions = mock(() => {});
+  const setActionQuery = mock(() => {});
+  const focusPane = mock(() => {});
+  const s = stub({
+    actionPalette: { query: 'resu', index: 0 },
+    closeActions,
+    setActionQuery,
+    focusPane,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ sequence: 'l' }), env());
+  expect(setActionQuery).toHaveBeenCalledWith('resul');
+
+  s.actionPalette = { query: 'focus results grid', index: 0 };
+  dispatchKey(s, key({ name: 'return' }), env());
+  expect(closeActions).toHaveBeenCalledTimes(1);
+  expect(focusPane).toHaveBeenCalledWith('grid');
+});
+
+test('Shift+Tab moves backward in the action palette', () => {
+  const moveAction = mock((_delta: number, _count: number) => {});
+  const s = stub({ actionPalette: { query: '', index: 0 }, moveAction } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'tab', shift: true }), env());
+
+  expect(moveAction).toHaveBeenCalledWith(-1, actionEntries('grid', {
+    queryable: true,
+    nlAvailable: true,
+    errorAvailable: false,
+    filterReturnAvailable: false,
+    repairAvailable: false,
+  }, '').length);
 });
 
 test('dispatchKey: 0/$ jump the column cursor to the first / last column', () => {
@@ -200,6 +261,69 @@ test('dispatchKey: in the editor, glyphs are left to the native input', () => {
   expect(s.focusPane).not.toHaveBeenCalled();
   expect(s.setQuery).not.toHaveBeenCalled();
   expect(e.quit).not.toHaveBeenCalled();
+});
+
+test('dispatchKey: Tab/Shift+Tab select completion candidates without accepting', () => {
+  const moveCompletion = mock((_delta: number) => {});
+  const acceptCompletion = mock(() => {});
+  const cycleFocus = mock(() => {});
+  const s = stub({
+    focus: 'editor',
+    completionsOn: true,
+    completions: [{ value: 'SELECT', kind: 'keyword' }],
+    moveCompletion,
+    acceptCompletion,
+    cycleFocus,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'tab' }), env());
+  dispatchKey(s, key({ name: 'tab', shift: true }), env());
+
+  expect(moveCompletion).toHaveBeenNthCalledWith(1, 1);
+  expect(moveCompletion).toHaveBeenNthCalledWith(2, -1);
+  expect(acceptCompletion).not.toHaveBeenCalled();
+  expect(cycleFocus).not.toHaveBeenCalled();
+});
+
+test('dispatchKey: Tab falls back to pane navigation without completion candidates', () => {
+  const cycleFocus = mock(() => {});
+  const s = stub({ focus: 'editor', completionsOn: true, completions: [], cycleFocus } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'tab' }), env());
+
+  expect(cycleFocus).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: Esc dismisses completions before leaving the editor', () => {
+  const focusPane = mock((_target: string) => {});
+  const s = stub({
+    focus: 'editor',
+    completionsOn: true,
+    completions: [{ value: 'SELECT', kind: 'keyword' }],
+    focusPane,
+  } as Partial<AppState>);
+  const dismissCompletions = mock(() => {
+    s.completions = [];
+  });
+  s.dismissCompletions = dismissCompletions;
+
+  dispatchKey(s, key({ name: 'escape' }), env());
+  expect(dismissCompletions).toHaveBeenCalledTimes(1);
+  expect(focusPane).not.toHaveBeenCalled();
+
+  dispatchKey(s, key({ name: 'escape' }), env());
+  expect(focusPane).toHaveBeenCalledWith('grid');
+});
+
+test('dispatchKey: Tab/Shift+Tab move connection-form focus in both directions', () => {
+  const connFormMove = mock((_delta: 1 | -1) => {});
+  const s = stub({ mode: 'connform', connFormMove } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'tab' }), env());
+  dispatchKey(s, key({ name: 'tab', shift: true }), env());
+
+  expect(connFormMove).toHaveBeenNthCalledWith(1, 1);
+  expect(connFormMove).toHaveBeenNthCalledWith(2, -1);
 });
 
 test('dispatchKey: y in the grid copies the focused cell\'s full formatted value', () => {
@@ -359,6 +483,12 @@ test('dispatchKey: esc cancels a running export (exporting context)', () => {
   const cancelExport = mock(() => {});
   dispatchKey(stub({ mode: 'exporting', cancelExport } as Partial<AppState>), key({ name: 'escape' }), env());
   expect(cancelExport).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: esc cancels an in-flight query', () => {
+  const cancelQuery = mock(() => {});
+  dispatchKey(stub({ mode: 'querying', cancelQuery } as Partial<AppState>), key({ name: 'escape' }), env());
+  expect(cancelQuery).toHaveBeenCalledTimes(1);
 });
 
 test('dispatchKey: esc cancels an in-flight AI generation', () => {

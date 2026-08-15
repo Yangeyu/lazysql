@@ -105,5 +105,3 @@ sidebar 的 `v` **标记/取消标记**光标处的表/视图(多选),标记以 
 ## 结论
 
 一个 `Exporter` 流式 sink + 一个 `RowFormatter` Strategy + 两个用例(`exportResult` / `exportTable`),**靠 row-source 区分两入口、导出逻辑只一份**。整表走 `Browsable` 分页循环(内存有界、可取消),未来无缝升级到 `Streamable`。全程**只读、零改写路径**,不扩大破坏面。
-
-待评审确认后再落地:`Exporter` 端口 + `fs` 适配器 + 两个用例 + 纯 formatter + keymap 两处绑定 + 契约测试(formatter 纯测 + 用例对 fake sink 的编排测),按 §4 全绿方为 DONE。

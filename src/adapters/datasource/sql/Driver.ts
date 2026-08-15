@@ -29,7 +29,11 @@ export interface SqlDriver {
   disconnect(): Promise<void>;
   ping(): Promise<boolean>;
   /** Execute SQL with positional params and return raw columns + rows. */
-  run(text: string, params: ReadonlyArray<unknown>): Promise<RawResult>;
+  run(
+    text: string,
+    params: ReadonlyArray<unknown>,
+    signal?: AbortSignal,
+  ): Promise<RawResult>;
   /**
    * Run `fn` inside a transaction on a single dedicated connection. Commits if
    * it resolves, rolls back if it throws. The `run` passed to `fn` executes on

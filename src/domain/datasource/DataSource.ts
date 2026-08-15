@@ -40,6 +40,12 @@ export interface Queryable {
   execute(query: Query, signal?: AbortSignal): Promise<ResultSet>;
 }
 
+/** Dialect-specific SQL words for completion. Optional and pure: presentation
+ * consumes the vocabulary without importing an adapter or switching on driver. */
+export interface SqlVocabulary {
+  completionKeywords(): readonly string[];
+}
+
 /** Enumerate the source's browsable objects and their columns. */
 export interface SchemaIntrospectable {
   introspect(): Promise<SchemaSnapshot>;
@@ -212,6 +218,13 @@ export interface Transactional {
 export const asQueryable = (s: DataSource): (DataSource & Queryable) | null =>
   typeof (s as Partial<Queryable>).execute === 'function'
     ? (s as DataSource & Queryable)
+    : null;
+
+export const asSqlVocabulary = (
+  s: DataSource,
+): (DataSource & SqlVocabulary) | null =>
+  typeof (s as Partial<SqlVocabulary>).completionKeywords === 'function'
+    ? (s as DataSource & SqlVocabulary)
     : null;
 
 export const asIntrospectable = (

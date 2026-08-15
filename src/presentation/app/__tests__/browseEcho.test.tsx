@@ -64,7 +64,7 @@ test('a typed query takes over the SQL line (echo only shows while empty)', asyn
   expect(h.frame()).toContain('SELECT * FROM "board_data" LIMIT 100 OFFSET 0'); // echo shown
 
   h.press(':'); // focus the editor
-  await h.until((f) => f.includes('⏎ run')); // editor hint = focused
+  await h.until((f) => f.includes('⏎ accept/run')); // editor command = focused
   h.type('SELECT 42'); // start typing — the user's query replaces the echo
   await h.until((f) => f.includes('SELECT 42'));
   expect(h.frame()).not.toContain('FROM "board_data" LIMIT 100'); // echo gone

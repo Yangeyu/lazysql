@@ -31,7 +31,7 @@
 | TUI | **OpenTUI (React)** | 原生 cell-diff 渲染器，任意终端零闪烁。初版为 Ink，其短板兑现后按 `adr/0003` 预设的撤退路径切换，影响止于 `presentation/` |
 | 状态 | **Zustand** + 特性 slice | 轻量、可测、与 React 渲染解耦（export / connForm 已成独立 slice） |
 | LLM | **`SqlGenerator` 端口 + provider 适配器** | 端口即 provider 抽象；默认 **Qwen（百炼）**，可切 Claude / 任意 OpenAI 兼容 provider（见 `adr/0004`） |
-| SQL 补全 | **自研 tokenizer 引擎**（`presentation/completion`，纯函数） | 半成品 SQL 上比 AST 解析器稳（原计划 node-sql-parser，未采用） |
+| SQL 补全 | **自研 tokenizer 引擎**（`presentation/completion`，纯函数）+ `SqlVocabulary` 能力 | 半成品 SQL 上比 AST 解析器稳；共享语法与当前 Dialect 词汇组合，presentation 不识别具体驱动 |
 | 行编辑 DML 生成 | **自研参数化 builder**（`adapters/…/sql/dml.ts`） | 绑定参数防注入；确认框回显同一 builder 的 value-inlined 预览（原计划 Kysely，未引入） |
 | 密钥 | **FileSecretStore**（chmod 600）默认；macOS Keychain（`security` CLI）经 `LAZYSQL_SECRETS=keychain` 启用 | 不进 YAML；keytar 类 native 依赖被刻意避开 |
 
@@ -84,6 +84,9 @@ interface DataSource {
 interface Queryable {            // 执行原生查询/命令 → 统一结果集
   execute(q: Query, signal?: AbortSignal): Promise<ResultSet>
 }
+interface SqlVocabulary {        // 可选：当前 SQL 方言额外补全词汇
+  completionKeywords(): readonly string[]
+}
 interface SchemaIntrospectable { // 列出命名空间/表/集合/列/索引/约束
   introspect(): Promise<SchemaSnapshot>
   describe(ref: ObjectRef): Promise<ObjectSchema>   // 单对象，服务 DDL 面
@@ -99,24 +102,22 @@ interface RowEditable {          // 行/文档级 CRUD（参数化、带主键�
 interface Transactional {        // begin/commit/rollback
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>
 }
-interface Streamable {           // 游标/流式，海量结果不撑爆内存
-  stream(q: Query, opts: Cursor): AsyncIterable<Row>
-}
 ```
 
-> 以上为奠基时的核心五个；随功能演进又按同一模式长出了 `Browsable`（分页读窗口，`BrowseSpec`
+> 随功能演进又按同一模式长出了 `Browsable`（分页读窗口，`BrowseSpec`
 > 携带主键 `stableKey` 保证窗口顺序确定）、`BrowsePreviewable` / `EditPreviewable`（把将要执行的
 > 读/写渲染为可回显语句，display-only）、`DdlScriptable`（DROP 草稿 + CASCADE 升级）、
 > `SqlDumpable`（导出 INSERT dump）、`RelationIntrospectable`（整库一次往返读**已声明**的外键；
 > 无此能力者一律按「无边可走」降级）与 `WriteErrorExplainable`（把被拒绝的行写入分类为结构化
-> 事实，如外键 "still referenced"，UI 据此措辞；不认识则回落原始报错）。完整清单以
+> 事实，如外键 "still referenced"，UI 据此措辞；不认识则回落原始报错）。`Streamable` 仍是未来
+> 海量导出的候选能力，尚未伪装成已实现接口。完整清单以
 > `domain/datasource/DataSource.ts` 为准——每个能力都配 `asXxx` guard，UI 只经 guard 触达。
 
-| 数据源 | Queryable | Schema | RowEdit | Transactional | Streamable |
-|--------|:---:|:---:|:---:|:---:|:---:|
-| PostgreSQL / MySQL / SQLite | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MongoDB | ✅(命令) | ✅(集合/文档形态) | ✅ | ✅(4.0+) | ✅ |
-| Redis | ✅(命令) | ◐(keyspace 扫描) | ◐(key 级) | ◐(MULTI) | ◐(SCAN) |
+| 数据源 | Queryable | SqlVocabulary | Schema | Browse | RowEdit | Transactional |
+|--------|:---:|:---:|:---:|:---:|:---:|:---:|
+| PostgreSQL / MySQL / SQLite | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MongoDB | — | — | ✅（集合/文档） | ✅ | ✅（单文档） | — |
+| Redis | — | — | ✅（keyspace） | ✅ | ✅（单键） | — |
 
 UI 只问能力，不问类型 —— 这是「未来可演进」的根。
 
@@ -148,10 +149,12 @@ SqlDataSource ──持有──▶ Dialect (接口)
                           ├─ PostgresDialect  (LIMIT/OFFSET, "ident", pg_catalog 内省)
                           ├─ MySqlDialect     (LIMIT, `ident`, information_schema 内省)
                           └─ SqliteDialect    (LIMIT, "ident", pragma 内省)
-                       └持有──▶ Driver (薄封装 pg / mysql2 / better-sqlite3)
+                       └持有──▶ Driver (薄封装 postgres.js / mysql2 / bun:sqlite)
 ```
 
 新增一个 SQL 方言（如 ClickHouse）= 新 `Dialect`，`SqlDataSource` 一行不改（OCP）。
+查询取消同样停在 Driver 边界：PG 走协议取消，MySQL 走独立控制连接的 `KILL QUERY`，同步
+`bun:sqlite` 只在调用前后检查 signal；上层生命周期不按方言分叉（ADR 0019）。
 
 ---
 
@@ -231,10 +234,13 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
 SchemaAwareCompleter:
   光标前缀的本地 token / identifier 扫描
     ├─ FROM/JOIN 后 → 补全表/集合名（来自最近一次 introspect 快照）
-    ├─ SELECT/WHERE 中 → 补全当前表的列名（含类型提示）
-    └─ 句首 → 补全 SQL 关键字
+    ├─ SELECT/WHERE 中 → 补全当前表的列名
+    └─ 句首/子句中 → 共享 SQL 关键字 + SqlVocabulary 方言词汇
 ```
 
+候选是带 `keyword/schema/table/column` 类型的值；Tab/Shift+Tab 选择，Enter 或鼠标点击接受。Enter 由
+`submitEditor` 统一判定：有候选时只接受补全，无候选时才执行 SQL，避免半成品语句被误运行。
+Esc 只清空当前候选而不关闭补全能力；候选已空时再次按 Esc 才把焦点交回结果区。
 LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链路，互不阻塞。
 
 ---
@@ -245,22 +251,21 @@ LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链�
 
 ```
 ┌──────────────┬───────────────────────────────────────────────┐
-│ Connections  │  Main Panel (随上下文切换)                       │
-│  ▾ prod-pg   │  ┌─ DataGrid ──────────────────────────────┐   │
-│    ▾ public  │  │ id │ name      │ created_at              │   │
-│      users   │  │ 1  │ alice     │ 2026-01-02              │   │
-│    ▸ orders  │  │ 2  │ bob       │ 2026-01-03  [虚拟化渲染] │   │
-│  ▸ cache-rds │  └──────────────────────────────────────────┘   │
-│              │  (或 QueryEditor / SchemaView，按 Tab 切换)       │
+│ Connections  │  SQL editor (展开编辑 / 收起回显)                  │
+│  ▾ prod-pg   ├───────────────────────────────────────────────┤
+│    ▾ public  │  Results (Data / DDL)                          │
+│      users   │  id │ name      │ created_at                  │
+│    ▸ orders  │  1  │ alice     │ 2026-01-02                  │
+│  ▸ cache-rds │  2  │ bob       │ 2026-01-03  [虚拟化渲染]     │
 ├──────────────┴───────────────────────────────────────────────┤
 │ StatusBar: prod-pg · public.users · 1.2k rows · 23ms  [? help] │
 └───────────────────────────────────────────────────────────────┘
 ```
 
 - 左：连接/库/Schema/表的树（Sidebar）。
-- 主：DataGrid / QueryEditor / SchemaView 三态切换。
+- 右上：可展开/收起的 QueryEditor；右下：共享 DataGrid / DDL 结果表面。
 - 底：状态栏 + 命令栏。
-- 叠加层：连接配置、确认框、**命令面板（Command Palette）**。
+- 叠加层：连接配置、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
 
 ### 6.2 键位表：描述 + 行为的唯一真相（详见 ADR 0007）
 
@@ -278,15 +283,17 @@ interface KeyBinding {
 `footerHints`/`helpGroups` 与唯一派发器 `dispatchKey` **读同一批行**，所以一个键定义一次，
 footer、帮助、真实行为永不漂移。`deriveContext(state)` 是「在哪个上下文」的唯一纯函数。
 `App` 的输入处理器退为一行 `useKeyboard(k => dispatchKey(store.getState(), k, { quit }))`。
+`actionEntries` 也从当前上下文 + 全局 binding 派生 F1 列表；palette 只保存查询和选择索引，不复制命令。
 
 文本输入用 OpenTUI **原生 widget**（过滤 / 单元格编辑 / NL ask 用 `<input>`，SQL 编辑器用多行
 `<textarea>`，详见 ADR 0008/0010）：widget 自己持有文本 + 光标（光标是终端的，不跳），编辑经事件报告、
 `onSubmit` 提交。store 只留**已提交值**（SQL 编辑器为 widget→store 的文本 + 光标镜像，ADR 0010；
 编辑器面板默认收起为一行回显条，`^O`/`:` 展开，ADR 0013）。聚焦的 widget 自吃文本键与 `⏎`，NL input 额外自管
-`↑/↓` prompt 历史；`dispatchKey` 只处理它不消费的应用级键（`Esc`/`^G`/`Tab`/`^C`）；这些 widget 自管的键在表里留作展示行
-（`KeyBinding.match/run` 可选）。SQL 面板的鼠标边界跟随档位：收起回显条只参与文本选择与复制，不改变 pane
+`↑/↓` prompt 历史；`dispatchKey` 只处理它不消费的应用级键（`Esc`/`^G`/`Tab`/`^C`）；这些 widget 自管的键在表里留作展示行。
+其中 `match` 可省略而 `run` 保留，使 native widget 的提交命令仍可由 F1 执行。SQL 面板的鼠标边界跟随档位：收起回显条只参与文本选择与复制，不改变 pane
 focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input），Ask input 自己持有其鼠标事件；拖拽仍可
-选择/复制，且不改变展开档位。连接表单仍用 append-only 渲染。
+选择/复制，且不改变展开档位。Data/DDL tab、网格表头与补全候选的鼠标事件只调用既有 store action，
+不维护平行状态。连接表单仍用 append-only 渲染。
 
 收益：① footer/帮助自动生成且永不漂移；② 派发是纯逻辑、脱离终端可测；③ 光标 / 编辑（undo、词操作、选区）
 由经验证的原生内核提供，不自造轮子。
@@ -299,9 +306,10 @@ focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input）�
    OpenTUI 组件 ◀── selector/ViewModel 派生视图状态 ◀────────────────────┘
 ```
 
-文本录入是同一条链路的特例：`dispatchKey` → `editX(op)` → 对 `TextField` 应用纯操作 → store。
-异步 DB/LLM 操作通过 store 的 `mode/loading/error` 状态驱动 UI，**用 `AbortController` 贯穿取消**；
-controller 由发起操作的 presentation slice 持有，跨层只传 `AbortSignal`，取消后的迟到结果不得写回。
+原生输入 widget 自持编辑态并用事件镜像必要状态；连接表单是唯一仍由 dispatcher 路由字符的上下文。
+异步 DB/LLM 操作通过判别后的 mode 与 activity 状态驱动 UI，**用 `AbortController` 贯穿取消**；
+controller 与请求 epoch 由发起操作的 presentation slice 持有，跨层只传 `AbortSignal`，取消或被新请求
+取代的迟到结果不得写回。查询期间保留旧网格，状态条展示运行种类、实时耗时和 `esc cancel query`。
 
 ### 6.4 渲染性能纪律（OpenTUI）
 
@@ -311,6 +319,8 @@ controller 由发起操作的 presentation slice 持有，跨层只传 `AbortSig
 2. **视口虚拟化**：网格只渲染可见行；半页跳转按组件上报的实际视口行数计算。
 3. **memoization + store 切片**：组件 `React.memo` 化；store 按特性切 slice，杜绝全树重渲染。
 4. **stdout 独占**：日志绝不写 stdout（架构测试机械强制）；运行期诊断走 F12 的 OpenTUI console 覆盖层。
+5. **显示单元几何**：折行/截断以终端 cell width 计算；所有 overlay 尺寸不超过终端，长内容经共享
+   `scrollWindow` 窗口化，CJK 与窄屏不另写特例。
 
 ---
 
@@ -401,13 +411,15 @@ src/
 | 层 | 手段 | 特点 |
 |----|------|------|
 | domain / application | 纯单元测试（无 IO） | 快、稳、覆盖核心逻辑 |
-| adapters | `docker-compose.test.yml` 一键起 PG/MySQL/Mongo/Redis 真实库 + SQLite 文件库 | 验证方言/内省正确性；服务不可达自动跳过 |
+| adapters | SQLite 文件库 + `docker-compose.test.yml` 管理 PG/MySQL/Mongo/Redis 真实库 | 普通 `bun test` 在服务不可达时自动跳过；严格入口读取 JUnit 并拒绝任何 skip |
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
 | TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
-| **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——版本化用例跑真实链路（store → catalog → provider）；`generate` 比较生成 SQL，`repair` 先执行坏 SQL、取得真实数据库诊断，再走 `repairFailedQuery`。读语句按执行结果判分；写语句在隔离的 seed 副本上真实执行，按业务后置条件的前后差值判定，不做 SQL 子串匹配。baseline 记录逐例 verdict + provider/model + seed 的有序 schema/全量数据 SHA-256；仅身份与用例清单完全一致时比较回归。**无基线、身份不符、用例不符均不放行失败结果**，而是要求当前 100% 通过；baseline 格式错误直接失败，`--update-baseline` 也只接受全绿运行。纯门禁逻辑在 `bun test` 内；真实 provider 评测不进单测，无 API key / 无 seed 库时才优雅跳过。详见 ADR 0017 |
+| **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——同一版本化用例在 SQLite/PostgreSQL/MySQL 跑真实 store → catalog → provider → database 链路；gold 可按方言声明。读语句比较执行结果；写语句在目标真实事务中验证影响行数与业务后置条件后回滚。baseline 按方言分文件，身份含 dialect + provider/model + 有序 schema/全量夹具 SHA-256；不可比较时要求当前 100% 通过。`eval:full` 还要求 provider 与三个目标全部存在。详见 ADR 0017/0018 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
+> 本地开发门禁是 `bun run typecheck && bun test`；发布证据还必须包含
+> `bun run test:contracts:live` 的四库零 skip 与 `bun run eval:full` 的三方言结果。见 ADR 0018。
 
 ---
 
@@ -423,10 +435,10 @@ src/
   - ✅ MySQL/MariaDB 适配器：再次复用 `SqlDataSource`，仅加 `MySqlDialect`(反引号标识符 / `DATABASE()` 限定 / `COLUMN_KEY='PRI'` 查主键) + `MySqlDriver`(`mysql2`)。**三个 SQL 引擎(SQLite/PG/MySQL)过同一套契约测试**——方言隔离的最强证据。
   - ✅ 连接管理：`ConnectionRepository`/`SecretStore`/`DataSourceFactory` 三个出站端口；`YamlConnectionRepository`(`connections.yml`，无密码，可手编) + `FileSecretStore`(`secrets.json`，`chmod 600`)。`OpenConnection` 用例解析密钥并合并进 options 后连接。**in-TUI 连接选择器**(`Root` 组件管理 选择器↔浏览 阶段机) + 会话内切换(``` ` ``` 键经 `ShellContext`)；组合根无 arg 进选择器、带名称/文件直连、首次运行写起始配置。
   - ✅ `KeychainSecretStore`：`SecretStore` 的第二实现(macOS `security` CLI，零 native 依赖)，`LAZYSQL_SECRETS=keychain` 开启。**新增引擎/密钥后端只动 `adapters/`，端口之上零改动**——三度兑现 OCP/DIP。
-  - ⬜ in-TUI「新增连接」表单(当前经编辑 `connections.yml`) · Linux/Windows Keychain 后端。
+  - ✅ in-TUI 新建/编辑/测试连接表单；Linux/Windows Keychain 后端仍未实现，默认文件密钥库跨平台可用。
 - **Phase 2 · 数据编辑** ✅：启用 `RowEditable`/`Transactional` 能力。参数化 DML（`dml.ts`，**拒绝无 WHERE 的写**）；每次写入跑在真事务里，`affected≠1 → 回滚`（防误改多行）；TUI 在 cell inspector 内用 `e` 编辑单元格、网格用 `d` 删除行，均经**二次确认**展示精确语句后执行。三引擎适配器测试覆盖写入与回滚守卫。Insert 已在适配器层（无 UI 表单，留作后续）。
-- **Phase 3 · 查询编辑器** ✅：第二个主视图(`view: browse | query`)。经 `Queryable` 执行自由 SQL、复用 `DataGrid` 渲染结果、会话内历史(`↑/↓`)。**schema 感知补全**——纯 tokenizer 引擎(`sqlCompleter.ts`，无解析器、对半成品 SQL 鲁棒):按前置关键字给 表名/列名(按 FROM 子句作用域)/关键字,`Tab` 接受。`:` 进入、`esc` 返回。
-- **Phase 4 · Schema 管理** ⬜：内省视图 + DDL。
+- **Phase 3 · 查询编辑器** ✅：第二个主视图(`view: browse | query`)。经 `Queryable` 执行自由 SQL、复用 `DataGrid` 渲染结果、按连接持久化历史(`^P/^N`)。**schema 感知补全**——纯 tokenizer 引擎按前置关键字给表/列/共享关键字，并经 `SqlVocabulary` 合入当前方言；候选有类型、可选择/点击。执行进入可取消的查询生命周期，PG/MySQL 真正中止服务端语句，迟到结果没有写回权（ADR 0019）。
+- **Phase 4 · Schema 管理** ✅：对象内省、列/关系/定义视图、Data/DDL tab、方言正确的 DROP 草稿及依赖 CASCADE 二次确认。
 - **Phase 5 · NL→SQL (LLM)** ✅：`SqlGenerator` 出站端口（**端口即 provider 抽象**）。`GenerateSql` 用例：生成→`classify`(read/write/ddl)→`Result`；**绝不执行**。TUI `^G` 进入 NL 提示，生成中 `esc` 经 `AbortSignal` 取消且保留既有 SQL；生成的 SQL **填入编辑器供审查**，破坏性语句红色 ⚠ 警告，用户自行回车运行。store 级测试验证"填入而不执行"及"取消/迟到响应不写回"。
   - **多 provider（ADR-0004）** ✅：`createSqlGenerator` 工厂按 env 选 provider。默认 **Qwen（百炼）**——`OpenAiCompatibleSqlGenerator`（一个适配器服务一类 OpenAI 兼容 provider，forced function-calling 出 `{sql, explanation}`，原生 `fetch`，`DASHSCOPE_API_KEY` + `qwen3.7-plus`）；可切 **Claude**（官方 `@anthropic-ai/sdk` strict tool use，`ANTHROPIC_API_KEY` + `claude-opus-4-8`）。`LAZYSQL_LLM_PROVIDER` 显式指定、否则按密钥自动探测；`LAZYSQL_LLM_MODEL`/`LAZYSQL_LLM_BASE_URL` 覆盖。**新增 provider 只动 `adapters/llm/`**——四度兑现 OCP/DIP，且证明端口对两种异构 SDK/线格式都成立。
 - **Phase 6 · NoSQL** ✅：**MongoDB（文档）+ Redis（键值）适配器——能力模型的试金石（adr/0005）**。
@@ -436,9 +448,11 @@ src/
   （零依赖）、按 `:` 前缀分组为 keyspace、`'keyvalue'` 形态。**唯一的 `presentation/` 改动**：store 由
   `asQueryable` 派生 `queryable`，`:`/`^G` 对非 `Query` 源自动隐藏——按能力门控、零 `if (db===…)`。
   **领域/用例零改动**，改动全落 `adapters/`。两套契约测试（真实 Mongo/Redis，不可达则跳过）。
-- **Phase 7 · 进阶**：✅ SSH 隧道（`profile.ssh` → 系统 `ssh -L` 本地转发；`DataSourceFactory` 因此异步化。
+- **Phase 7 · 进阶** 🚧：✅ SSH 隧道（`profile.ssh` → 系统 `ssh -L` 本地转发；`DataSourceFactory` 因此异步化。
   仅离散 host/port 选项可走隧道——URL 形式的 host 无法改写指向本地转发；BatchMode 强制 key/agent 认证，
-  TUI 独占终端无法应答交互式密码）。导入导出（导出已完成，ADR 0012）、插件化：未动。
+  TUI 独占终端无法应答交互式密码）。✅ CSV/JSON/SQL 有界内存导出（ADR 0012）。导入与插件化尚未实现。
+- **Phase 8 · 可发现、可取消、自适应 TUI** ✅：F1 动作搜索从 keymap 派生；查询运行反馈与取消；
+  Help/Cell/Confirm/Error 统一窗口化，CJK/窄终端几何按显示单元；tab、表头、补全候选接入原有 action（ADR 0019）。
 
 ---
 
@@ -448,7 +462,8 @@ src/
 用户在 Sidebar 选中 public.users，按 Enter
   → Command 'table.browse'
   → 用例 BrowseTable(sourceId, ObjectRef)
-       → DataSource.execute( Dialect.paginate("SELECT * FROM users", page) )
+       → asBrowsable(DataSource).browse(ObjectRef, BrowseSpec)
+            → SQL adapter: Dialect.browseQuery → Driver.run
        → 返回 ResultSet{ shape:'tabular' }
   → store.grid.setResult(rs)
   → DataGrid 组件按 shape 选渲染策略 + 虚拟化只渲染可见行

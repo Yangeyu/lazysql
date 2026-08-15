@@ -17,7 +17,9 @@ import { ErrorOverlay } from '../components/ErrorOverlay.tsx';
 import { ConnectionForm } from '../components/ConnectionForm.tsx';
 import { CellView } from '../components/CellView.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { ActionPalette } from '../components/ActionPalette.tsx';
 import {
+  actionEntries,
   helpGroups,
   footerHints,
   deriveContext,
@@ -25,7 +27,7 @@ import {
   dispatchKey,
 } from '../keymap/keymap.ts';
 import { errorDialogShowing } from './appError.ts';
-import { SIDEBAR_MIN, computeLayout } from './layout.ts';
+import { computeLayout } from './layout.ts';
 import { buildTree, toConnNodes, dialectLabel, shortTag, groupsBySchema } from '../tree/tree.ts';
 import { theme } from '../theme/theme.ts';
 import type { Filter } from '../../domain/query/Query.ts';
@@ -88,6 +90,8 @@ export const App = ({ clipboard }: AppProps) => {
   const errorDismissed = useApp((s) => s.errorDismissed);
   const helpOpen = useApp((s) => s.helpOpen);
   const helpScroll = useApp((s) => s.helpScroll);
+  const dialogScroll = useApp((s) => s.dialogScroll);
+  const actionPalette = useApp((s) => s.actionPalette);
   const cellView = useApp((s) => s.cellView);
   const surface = useApp((s) => s.surface);
   const queryText = useApp((s) => s.queryText);
@@ -96,7 +100,9 @@ export const App = ({ clipboard }: AppProps) => {
   const assistantError = useApp((s) => s.assistantError);
   const queryFailure = useApp((s) => s.queryFailure);
   const queryElapsedMs = useApp((s) => s.queryElapsedMs);
+  const queryActivity = useApp((s) => s.queryActivity);
   const completions = useApp((s) => s.completions);
+  const completionIndex = useApp((s) => s.completionIndex);
   const completionsOn = useApp((s) => s.completionsOn);
   const nlAvailable = useApp((s) => s.nlAvailable);
   const nlHistory = useApp((s) => s.nlHistory);
@@ -109,22 +115,35 @@ export const App = ({ clipboard }: AppProps) => {
     void store.getState().init();
   }, [store]);
 
+  useEffect(() => {
+    store.getState().resetDialogScroll();
+  }, [store, error, pending]);
+
   // All key handling is one delegation to the keymap dispatcher: it reads the
-  // live store state, derives the active context, and runs the matching binding
-  // (or routes a typed glyph into the focused text field). Quitting the renderer
+  // live store state, derives the active context, and runs the matching binding.
+  // Native inputs own text editing; the connection form remains the one explicit
+  // character-routing context. Quitting the renderer
   // and writing the clipboard are the effects the store doesn't own, so they're
   // passed in.
-  useKeyboard((key) =>
-    dispatchKey(store.getState(), key, {
+  const dispatchEnv = useMemo(
+    () => ({
       quit: () => renderer.destroy(),
-      copy: (text) => clipboard.write(text),
+      copy: (text: string) => clipboard.write(text),
       toggleConsole: () => renderer.console.toggle(),
     }),
+    [clipboard, renderer],
+  );
+  useKeyboard((key) =>
+    dispatchKey(store.getState(), key, dispatchEnv),
   );
 
   // Clamp the user's chosen width so the grid always keeps a usable minimum,
   // however narrow the terminal — the sidebar can't eat the whole screen.
-  const sidebarWidth = Math.min(sidebarPref, Math.max(SIDEBAR_MIN, terminalCols - 30));
+  const responsiveSidebarMax = Math.max(
+    1,
+    Math.min(Math.floor(terminalCols * 0.4), terminalCols - 8),
+  );
+  const sidebarWidth = Math.min(sidebarPref, responsiveSidebarMax);
   const { viewportCols, editorRows, gridBodyRows, resultsBodyRows, sidebarRows } = computeLayout(
     terminalCols,
     terminalRows,
@@ -162,15 +181,22 @@ export const App = ({ clipboard }: AppProps) => {
     [profiles, activeId, objects, rootExpanded, expandedCats, expandedSchemas, treeFilter, activeProfile],
   );
 
-  const flags = deriveKeyFlags({
-    queryable,
-    nlAvailable,
-    error,
-    surface,
-    filterReturnPoint,
-    queryFailure,
-  });
+  const flags = useMemo(
+    () => deriveKeyFlags({
+      queryable,
+      nlAvailable,
+      error,
+      surface,
+      filterReturnPoint,
+      queryFailure,
+    }),
+    [queryable, nlAvailable, error, surface, filterReturnPoint, queryFailure],
+  );
   const context = deriveContext({ cellView, mode, focus, surface, mainTab });
+  const actions = useMemo(
+    () => actionPalette ? actionEntries(context, flags, actionPalette.query) : [],
+    [actionPalette, context, flags],
+  );
 
   const rowsInPage = result?.rows.length ?? 0;
   const from = total === 0 ? 0 : page.offset + 1;
@@ -220,8 +246,10 @@ export const App = ({ clipboard }: AppProps) => {
             completionsOn={completionsOn}
             onNlSubmit={(p) => void store.getState().generateFromNl(p)}
             onEditorChange={(t, c) => store.getState().setQuery(t, c)}
-            onQuerySubmit={() => void store.getState().executeQuery()}
+            onSubmit={() => store.getState().submitEditor()}
             completions={completions}
+            completionIndex={completionIndex}
+            onCompletionClick={(index) => store.getState().acceptCompletion(index)}
             generating={generating}
             assistantExplanation={assistantExplanation}
             assistantKind={assistantKind}
@@ -250,6 +278,7 @@ export const App = ({ clipboard }: AppProps) => {
           mainTab={mainTab}
           current={current}
           queryElapsedMs={queryElapsedMs}
+          queryActivity={queryActivity}
           result={result}
           gridRow={gridRow}
           gridCol={gridCol}
@@ -259,6 +288,12 @@ export const App = ({ clipboard }: AppProps) => {
           structureRows={resultsBodyRows}
           viewportCols={viewportCols}
           onCellClick={(r, c) => store.getState().clickGrid(r, c)}
+          onHeaderClick={(col) => {
+            const state = store.getState();
+            state.clickGrid(null, col);
+            if (state.surface === 'browse') void state.applySort();
+          }}
+          onTabSelect={(tab) => store.getState().setMainTab(tab)}
           structure={structure}
           structureRelations={structureRelations}
           structureLoading={structureLoading}
@@ -274,7 +309,21 @@ export const App = ({ clipboard }: AppProps) => {
   // they add no height to the frame). Only one shows at a time; the panes behind
   // stay visible, exactly like lazygit's menus. A staged confirm takes precedence
   // — it's the most urgent thing on screen and owns the y/n keys.
-  const overlay = mode === 'confirm' && pending ? (
+  const overlay = actionPalette ? (
+    <ActionPalette
+      entries={actions}
+      query={actionPalette.query}
+      index={actionPalette.index}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onMove={(delta) => store.getState().moveAction(delta, actions.length)}
+      onRun={(entry) => {
+        const state = store.getState();
+        state.closeActions();
+        entry.run(state, dispatchEnv);
+      }}
+    />
+  ) : mode === 'confirm' && pending ? (
     <ConfirmDialog
       title={pending.title}
       statement={pending.statement}
@@ -283,6 +332,9 @@ export const App = ({ clipboard }: AppProps) => {
       choice={pending.choice}
       termRows={terminalRows}
       termCols={terminalCols}
+      offset={dialogScroll}
+      onScroll={(delta) => store.getState().scrollDialog(delta)}
+      onViewport={(max) => store.getState().setDialogViewport(max)}
     />
   ) : connForm ? (
     <ConnectionForm
@@ -294,7 +346,14 @@ export const App = ({ clipboard }: AppProps) => {
       onButton={(i) => store.getState().connFormPressButton(i)}
     />
   ) : error && errorDialogShowing({ error, errorDismissed, mode, pending, connForm }) ? (
-    <ErrorOverlay error={error} termRows={terminalRows} termCols={terminalCols} />
+    <ErrorOverlay
+      error={error}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      offset={dialogScroll}
+      onScroll={(delta) => store.getState().scrollDialog(delta)}
+      onViewport={(max) => store.getState().setDialogViewport(max)}
+    />
   ) : helpOpen ? (
     <HelpOverlay
       groups={helpGroups(context, flags)}

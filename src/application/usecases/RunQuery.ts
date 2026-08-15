@@ -25,6 +25,7 @@ export interface QueryRun {
 export const runQuery = async (
   source: DataSource,
   text: string,
+  signal?: AbortSignal,
 ): Promise<Result<QueryRun, DataSourceError>> => {
   const queryable = asQueryable(source);
   if (!queryable) {
@@ -32,7 +33,7 @@ export const runQuery = async (
   }
   const started = performance.now();
   return attempt(async () => {
-    const result = await queryable.execute(sql(text));
+    const result = await queryable.execute(sql(text), signal);
     return { result, elapsedMs: Math.round(performance.now() - started) };
   });
 };

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Cut a release locally: verify a clean tree, run the DONE gate (typecheck +
- * tests), bump package.json, regenerate CHANGELOG.md via git-cliff, then
+ * Cut a release locally: verify a clean tree, run the DONE gate (typecheck,
+ * tests, and every live datasource contract with zero skips), bump package.json,
+ * regenerate CHANGELOG.md via git-cliff, then
  * commit `chore(repo): release vX.Y.Z` and create the `vX.Y.Z` tag.
  *
  * Publishing stays in CI: `git push --follow-tags` triggers
@@ -9,7 +10,6 @@
  *
  * Usage:
  *   bun scripts/release.ts [patch|minor|major|<x.y.z>]   # default: patch
- *   bun scripts/release.ts minor --skip-checks           # skip typecheck+test gate
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,8 +20,10 @@ const ROOT = join(import.meta.dir, '..');
 const PKG_PATH = join(ROOT, 'package.json');
 
 const args = process.argv.slice(2);
-const skipChecks = args.includes('--skip-checks');
-const bumpArg = args.find((a) => !a.startsWith('--')) ?? 'patch';
+if (args.length > 1 || args.some((arg) => arg.startsWith('--'))) {
+  throw new Error('usage: bun run release [patch|minor|major|x.y.z]');
+}
+const bumpArg = args[0] ?? 'patch';
 
 function nextVersion(current: string, bump: string): string {
   if (/^\d+\.\d+\.\d+$/.test(bump)) return bump;
@@ -50,9 +52,13 @@ if (dirty !== '') {
   process.exit(1);
 }
 
-if (!skipChecks) {
-  await $`bun run typecheck`;
-  await $`bun test`;
+await $`bun run typecheck`;
+await $`bun test`;
+try {
+  await $`bun run test:contracts:live`;
+  await $`bun run eval:full`;
+} finally {
+  await $`docker compose -f docker-compose.test.yml down`;
 }
 
 const pkg = JSON.parse(readFileSync(PKG_PATH, 'utf8')) as { version: string };

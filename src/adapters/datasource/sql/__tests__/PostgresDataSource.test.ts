@@ -117,6 +117,18 @@ runSqlContract({
 
 // ── PG-specific ─────────────────────────────────────────────────────────────
 
+pgTest('an AbortSignal cancels an in-flight server query and leaves the source usable', async () => {
+  const q = asQueryable(source)!;
+  const controller = new AbortController();
+  const started = performance.now();
+  const pending = q.execute(sql('SELECT pg_sleep(10)'), controller.signal);
+  await Bun.sleep(50);
+  controller.abort();
+  await expect(pending).rejects.toThrow();
+  expect(performance.now() - started).toBeLessThan(3_000);
+  expect((await q.execute(sql('SELECT 1'))).rows[0]?.[0]).toBe(1);
+});
+
 pgTest('listObjects surfaces every object kind by kind', async () => {
   const objects = unwrap(await listObjects(source));
   const kindOf = (name: string) => objects.find((o) => o.name === name)?.kind;

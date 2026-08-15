@@ -27,7 +27,7 @@ test('renders the bound query text in the SQL editor', async () => {
       nlHistory={[]}
       onNlSubmit={() => {}}
       onEditorChange={() => {}}
-      onQuerySubmit={() => {}}
+      onSubmit={() => {}}
       generating={false}
       assistantExplanation={null}
       assistantKind={null}
@@ -60,7 +60,7 @@ test('a running AI generation advertises its escape cancel action', async () => 
       nlHistory={[]}
       onNlSubmit={() => {}}
       onEditorChange={() => {}}
-      onQuerySubmit={() => {}}
+      onSubmit={() => {}}
       generating
       assistantExplanation={null}
       assistantKind={null}
@@ -75,6 +75,45 @@ test('a running AI generation advertises its escape cancel action', async () => 
   await h.flush();
   expect(h.frame()).toContain('Generating SQL… · esc cancel');
   expect(h.frame()).not.toContain('no such column: totl');
+  h.cleanup();
+});
+
+test('completion feedback shows only whole candidate values without type markers', async () => {
+  const h = await renderTest(
+    <QueryEditor
+      expanded
+      queryText="acc"
+      editorCaret={3}
+      statement={null}
+      focused
+      completions={[
+        { value: 'accounts', kind: 'schema' },
+        { value: 'data_source', kind: 'table' },
+      ]}
+      completionIndex={0}
+      completionsOn
+      asking={false}
+      nlHistory={[]}
+      onNlSubmit={() => {}}
+      onEditorChange={() => {}}
+      onSubmit={() => {}}
+      generating={false}
+      assistantExplanation={null}
+      assistantKind={null}
+      error={null}
+      height={8}
+      innerWidth={20}
+      onPaneClick={() => {}}
+    />,
+    { width: 30, height: 10 },
+  );
+  await h.flush();
+  await h.flush();
+  const frame = h.frame();
+  expect(frame).toContain('accounts');
+  expect(frame).not.toContain('data_sour');
+  expect(frame).not.toContain('S:accounts');
+  expect(frame).not.toContain('tab/⇧tab select');
   h.cleanup();
 });
 
@@ -101,7 +140,7 @@ test('typing after non-ASCII text recomputes completions at the middle caret', a
           setQuery(text);
           setCaret(nextCaret);
         }}
-        onQuerySubmit={() => {}}
+        onSubmit={() => {}}
         generating={false}
         assistantExplanation={null}
         assistantKind={null}
@@ -118,7 +157,7 @@ test('typing after non-ASCII text recomputes completions at the middle caret', a
   await h.flush();
   for (let i = 0; i < 6; i += 1) h.arrow('left');
   await h.type('FRO');
-  await h.until((frame) => frame.includes('⇥ FROM'));
+  await h.until((frame) => frame.includes('FROM'));
   expect(h.frame()).toContain("SELECT '中文' * FRO users");
   h.cleanup();
 });
@@ -176,7 +215,7 @@ test('collapsed, it echoes the statement behind the grid and flags a kept draft'
       nlHistory={[]}
       onNlSubmit={() => {}}
       onEditorChange={() => {}}
-      onQuerySubmit={() => {}}
+      onSubmit={() => {}}
       generating={false}
       assistantExplanation={null}
       assistantKind={null}
@@ -212,7 +251,7 @@ test('Ask AI arrows recall submitted prompts and then restore the current draft'
       nlHistory={['first prompt', 'second prompt']}
       onNlSubmit={(prompt) => submitted.push(prompt)}
       onEditorChange={() => {}}
-      onQuerySubmit={() => {}}
+      onSubmit={() => {}}
       generating={false}
       assistantExplanation={null}
       assistantKind={null}

@@ -23,9 +23,10 @@
  * the widget reports edits via onContentChange/onCursorChange (→ onEditorChange),
  * and programmatic writes (history, NL fill, run-clear) flow the other way — the
  * reconcile effect pushes them into the widget only when the two diverge, so user
- * typing never causes a cursor jump. Enter runs the query (onSubmit); Shift+Enter
- * inserts a newline. Running a query sends its result to the shared grid — the
- * editor never renders results itself (SRP).
+ * typing never causes a cursor jump. Enter accepts the selected completion when
+ * candidates are visible, and otherwise runs the query; Shift+Enter inserts a
+ * newline. Running a query sends its result to the shared grid — the editor
+ * never renders results itself (SRP).
  */
 
 import React, { useEffect, useRef } from 'react';
@@ -35,16 +36,17 @@ import type {
   TextareaOptions,
   TextareaRenderable,
 } from '@opentui/core';
+import stringWidth from 'string-width';
 import {
   isDestructive,
   type StatementKind,
 } from '../../domain/query/classify.ts';
 import { theme, INPUT_CURSOR } from '../theme/theme.ts';
+import type { CompletionCandidate } from '../completion/sqlCompleter.ts';
 
-/** Enter runs the query, Shift+Enter inserts a newline — overriding OpenTUI's
- *  textarea defaults (Enter=newline, ⌥Enter=submit) so the editor keeps its
- *  REPL-style "⏎ runs" contract while still composing multi-line SQL. The default
- *  ⌥Enter→submit survives the merge as a harmless second run key. See ADR 0010. */
+/** Enter submits the current editor interaction and Shift+Enter inserts a
+ *  newline, overriding OpenTUI's defaults (Enter=newline, ⌥Enter=submit). The
+ *  default ⌥Enter binding survives as a second submit key. See ADR 0010. */
 const SQL_KEYBINDINGS: NonNullable<TextareaOptions['keyBindings']> = [
   { name: 'return', action: 'submit' },
   { name: 'kpenter', action: 'submit' },
@@ -78,9 +80,12 @@ interface Props {
   /** The SQL textarea changed (edit or cursor move) — mirror text + caret to the
    *  store (which re-derives completions). */
   onEditorChange: (text: string, caret: number) => void;
-  /** The SQL textarea was submitted (Enter) — run the query. */
-  onQuerySubmit: () => void;
-  completions: string[];
+  /** The SQL textarea was submitted (Enter) — accept a candidate or run. */
+  onSubmit: () => void;
+  completions: readonly CompletionCandidate[];
+  completionIndex?: number;
+  /** A mouse click accepts the chosen candidate directly. */
+  onCompletionClick?: (index: number) => void;
   generating: boolean;
   assistantExplanation: string | null;
   assistantKind: StatementKind | null;
@@ -97,6 +102,54 @@ interface Props {
  *  multi-line error would overflow the fixed-height pane and push the (pinned)
  *  ask row off the top. */
 const oneLine = (s: string): string => s.replace(/\s*\n\s*/g, ' ');
+
+const COMPLETION_SEPARATOR = ' · ';
+
+const completionWindow = (
+  candidates: readonly CompletionCandidate[],
+  selectedIndex: number,
+  width: number,
+): readonly { readonly candidate: CompletionCandidate; readonly index: number }[] => {
+  if (candidates.length === 0 || width <= 0) return [];
+
+  const selected = Math.max(0, Math.min(selectedIndex, candidates.length - 1));
+  const selectedCandidate = candidates[selected];
+  if (!selectedCandidate || stringWidth(selectedCandidate.value) > width) return [];
+
+  let start = selected;
+  let end = selected + 1;
+  let used = stringWidth(selectedCandidate.value);
+
+  while (start > 0 || end < candidates.length) {
+    let expanded = false;
+    const right = candidates[end];
+    if (right) {
+      const added = stringWidth(COMPLETION_SEPARATOR) + stringWidth(right.value);
+      if (used + added <= width) {
+        used += added;
+        end += 1;
+        expanded = true;
+      }
+    }
+
+    const left = candidates[start - 1];
+    if (left) {
+      const added = stringWidth(left.value) + stringWidth(COMPLETION_SEPARATOR);
+      if (used + added <= width) {
+        used += added;
+        start -= 1;
+        expanded = true;
+      }
+    }
+
+    if (!expanded) break;
+  }
+
+  return candidates.slice(start, end).map((candidate, offset) => ({
+    candidate,
+    index: start + offset,
+  }));
+};
 
 /** OpenTUI 0.4 reports `cursorOffset` in terminal-cell offsets (wide glyphs use
  *  more than one), while every store consumer (`slice`, the completer,
@@ -207,8 +260,10 @@ const QueryEditorImpl = ({
   completionsOn,
   onNlSubmit,
   onEditorChange,
-  onQuerySubmit,
+  onSubmit,
   completions,
+  completionIndex = 0,
+  onCompletionClick,
   generating,
   assistantExplanation,
   assistantKind,
@@ -245,6 +300,7 @@ const QueryEditorImpl = ({
     : focused
       ? theme.borderFocus
       : theme.border;
+  const visibleCompletions = completionWindow(completions, completionIndex, innerWidth);
 
   return (
     <box
@@ -325,7 +381,7 @@ const QueryEditorImpl = ({
         wrapMode="word"
         onContentChange={sync}
         onCursorChange={sync}
-        onSubmit={onQuerySubmit}
+        onSubmit={onSubmit}
         placeholder={statement ?? ''}
         placeholderColor={theme.muted}
         textColor={theme.cyan}
@@ -344,13 +400,26 @@ const QueryEditorImpl = ({
           error: {oneLine(error)}
         </text>
       ) : focused && !asking && completionsOn && completions.length > 0 ? (
-        <text wrapMode="none" flexShrink={0}>
-          <span fg={theme.border}>⇥ </span>
-          <b fg={theme.cyan}>{completions[0]}</b>
-          <span fg={theme.border}>
-            {completions.slice(1).map((c) => ` · ${c}`).join('')}
-          </span>
-        </text>
+        <box flexDirection="row" flexShrink={0}>
+          {visibleCompletions.map(({ candidate, index }, visibleIndex) => {
+            const selected = index === completionIndex;
+            return (
+              <text
+                key={`${candidate.kind}:${candidate.value}`}
+                wrapMode="none"
+                flexShrink={0}
+                fg={selected ? theme.focusFg : theme.border}
+                bg={selected ? theme.focusBg : undefined}
+                onMouseDown={(event) => {
+                  event.stopPropagation();
+                  onCompletionClick?.(index);
+                }}
+              >
+                {`${visibleIndex > 0 ? COMPLETION_SEPARATOR : ''}${candidate.value}`}
+              </text>
+            );
+          })}
+        </box>
       ) : (
         <text fg={theme.border} wrapMode="none" flexShrink={0}>
           {asking

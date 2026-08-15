@@ -17,6 +17,7 @@ export interface EvalIdentity {
   readonly fingerprint: string;
   readonly provider: string;
   readonly model: string;
+  readonly dialect: 'sqlite' | 'postgres' | 'mysql';
 }
 
 export interface EvalBaseline extends EvalIdentity {
@@ -84,12 +85,17 @@ export const parseBaseline = (text: string): EvalBaseline => {
     }
     verdicts[id] = value as EvalVerdict;
   }
+  const dialect = raw.dialect;
+  if (dialect !== 'sqlite' && dialect !== 'postgres' && dialect !== 'mysql') {
+    throw new Error('baseline.dialect is invalid');
+  }
 
   const baseline: EvalBaseline = {
     casesVersion: integer('casesVersion'),
     fingerprint: string('fingerprint'),
     provider: string('provider'),
     model: string('model'),
+    dialect,
     passed: integer('passed'),
     total: integer('total'),
     verdicts,
@@ -135,6 +141,7 @@ export const evaluateRegressionGate = (
     if (baseline.fingerprint !== identity.fingerprint) mismatch.push('fixture fingerprint');
     if (baseline.provider !== identity.provider) mismatch.push('provider');
     if (baseline.model !== identity.model) mismatch.push('model');
+    if (baseline.dialect !== identity.dialect) mismatch.push('dialect');
     if (baseline.total !== results.length || !sameIds(results, baseline)) {
       mismatch.push('case inventory');
     }

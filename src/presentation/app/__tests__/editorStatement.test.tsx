@@ -48,7 +48,7 @@ test('after a run the editor echoes the executed query; `a` returns to a clean b
   expect(h.frame()).toContain('SELECT * FROM "widgets" LIMIT 100 OFFSET 0'); // browse echo
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 42 AS answer');
   h.enter();
   // The result shows, and the editor now echoes the query that produced it.
@@ -76,7 +76,7 @@ test('a browse statement never enters the editor history', async () => {
   const h = await mount();
   await h.until((f) => f.includes('widgets'));
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 7 AS lucky');
   h.enter();
   await h.until((f) => f.includes('lucky') && f.includes('7'));
@@ -85,7 +85,7 @@ test('a browse statement never enters the editor history', async () => {
   await h.until((f) => f.includes('alpha'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   h.ctrl('p'); // history: the most recent entry must be the typed query, not the browse
   await h.until((f) => f.includes('SELECT 7 AS lucky'));
   expect(h.frame()).not.toContain('SELECT * FROM "widgets" LIMIT');

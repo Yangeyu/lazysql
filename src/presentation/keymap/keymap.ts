@@ -32,6 +32,7 @@ export type KeyContext =
   | 'cell'
   | 'cellEdit'
   | 'exporting'
+  | 'querying'
   | 'generating'
   | 'nl';
 
@@ -99,6 +100,7 @@ export interface ContextInput {
 export const deriveContext = (s: ContextInput): KeyContext => {
   // One linear precedence, highest first — read top to bottom.
   if (s.mode === 'exporting') return 'exporting'; // a running export owns input (esc cancels)
+  if (s.mode === 'querying') return 'querying';
   if (s.mode === 'generating') return 'generating';
   if (s.cellView) return s.cellView.mode === 'edit' ? 'cellEdit' : 'cell';
   if (s.mode === 'connform') return 'connform';
@@ -119,21 +121,27 @@ export interface KeyBinding {
   readonly hint: string;
   /** Fuller one-line description for the help overlay. */
   readonly desc: string;
-  /** Tokens this binding fires on: a key name ('up', 'return'), a literal glyph
-   *  ('k', ':', ' '), or a control chord ('^g'). Any one matching triggers it.
+  /** Tokens this binding fires on: a key name ('up', 'return'), a shifted named
+   *  key ('⇧tab'), a literal glyph ('k', ':', ' '), or a control chord ('^g'). Any one matching triggers it.
    *  Omitted for a documentation-only row — a key a focused native widget owns
    *  (e.g. ⏎ submits an <input>), shown in the footer/help but not dispatched. */
   readonly match?: readonly string[];
   /** What the binding does. Reads/acts on the live store state; `env` covers the
    *  non-store effects (quit/copy/console). Async actions are fired and not
-   *  awaited. Omitted together with `match` for a documentation-only row. */
+   *  awaited. A native-widget row may omit `match` but retain `run` so the same
+   *  command remains available through F1. */
   readonly run?: (s: AppState, env: DispatchEnv) => void;
   /** When present, the binding shows AND fires only if this predicate holds. */
   readonly enabled?: (f: KeyFlags) => boolean;
+  /** Prevent the focused native widget from also handling this application key. */
+  readonly consume?: boolean;
   /** Show this binding in the compact footer — the curated "common few". When a
    *  context declares none, the footer falls back to all of them. The `?` overlay
    *  always lists everything regardless of this flag. */
   readonly primary?: boolean;
+  /** Exact compact wording when `keys + hint` would hide the current escape or
+   *  transition semantics. */
+  readonly footer?: string;
 }
 
 /** Raw char entry for a field with no native <input> of its own — only the
@@ -173,6 +181,14 @@ const REPAIR_FAILED_QUERY: KeyBinding = {
   run: (s) => void s.repairFailedQuery(),
 };
 
+const ACTION_SEARCH: KeyBinding = {
+  keys: 'F1',
+  hint: 'actions',
+  desc: 'Search and run available actions',
+  match: ['f1'],
+  run: (s) => s.openActions(),
+};
+
 const GLOBAL: readonly KeyBinding[] = [
   ERROR_DETAILS,
   { keys: '`', hint: 'conn', desc: 'Switch connection (back to picker)', match: ['`'], run: (s) => s.disconnect() },
@@ -205,7 +221,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '/ f', hint: 'filter', desc: 'Filter objects by name (live-narrows the tree)', match: ['/', 'f'], primary: true, run: (s) => s.beginTreeFilter() },
       { keys: 'v', hint: 'mark', desc: 'Mark/unmark this table for a batch export (multi-select)', match: ['v'], primary: true, run: (s) => s.toggleMark() },
       { keys: 'X', hint: 'export', desc: 'Export: marked tables, else all tables under the node (schema/category), else this one', match: ['X'], primary: true, run: (s) => s.exportSelectedTable() },
-      { keys: 'esc', hint: 'clear', desc: 'Clear the tree filter, else the export marks', match: ['escape'], run: (s) => (s.treeFilter ? s.clearTreeFilter() : s.clearMarks()) },
+      { keys: 'esc', hint: 'clear', footer: 'esc clear filter/marks', desc: 'Clear the tree filter, else the export marks', match: ['escape'], run: (s) => (s.treeFilter ? s.clearTreeFilter() : s.clearMarks()) },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last row', match: ['g'], run: (s) => s.treeTop() },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last row', match: ['G'], run: (s) => s.treeBottom() },
       { keys: '→/l', hint: 'expand', desc: 'Expand a node · open an object', match: ['right', 'l'], run: (s) => void s.treeExpand() },
@@ -249,7 +265,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '^U/^D', hint: 'half-pg', desc: 'Move the cursor half a page up / down', match: ['^d'], run: (s) => s.gridHalfDown() },
       { keys: 's', hint: 'sort', desc: 'Cycle sort on the column', match: ['s'], primary: true, run: (s) => { if (s.surface === 'browse') void s.applySort(); } },
       { keys: '/', hint: 'filter', desc: 'Filter the column by a substring', match: ['/'], primary: true, run: (s) => { if (s.surface === 'browse') s.beginFilter(); } },
-      { keys: 'esc', hint: 'undo filter', desc: 'Restore the view and focused cell from before the latest filter', match: ['escape'], enabled: (f) => f.filterReturnAvailable, primary: true, run: (s) => void s.restoreFilter() },
+      { keys: 'esc', hint: 'undo filter', footer: 'esc restore filter', desc: 'Restore the view and focused cell from before the latest filter', match: ['escape'], enabled: (f) => f.filterReturnAvailable, primary: true, run: (s) => void s.restoreFilter() },
       // Editing lives in the cell inspector (ADR 0011): ⏎ to inspect, then `e`.
       // No `e` here — a single entry (view → edit) keeps esc a clean pop back.
       { keys: 'd', hint: 'del', desc: 'Delete the row under the cursor', match: ['d'], run: (s) => { if (s.surface === 'browse') s.beginDelete(); } },
@@ -273,11 +289,13 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
   editor: {
     title: 'SQL editor',
     bindings: [
-      // ⏎ / ⇧⏎ are owned by the native <textarea> (Enter→run, Shift+Enter→newline;
-      // ADR 0010) — documentation-only rows, dispatched by the widget not here.
-      { keys: '⏎', hint: 'run', desc: 'Run the query (result shows in the grid)' },
+      // ⏎ / ⇧⏎ are owned by the native <textarea> (Enter→submitEditor,
+      // Shift+Enter→newline; ADR 0010), so the keyboard dispatcher has no match.
+      // The Enter row keeps its command for F1 instead of duplicating semantics.
+      { keys: '⏎', hint: 'accept/run', desc: 'Accept the selected completion; otherwise run the query', primary: true, run: (s) => s.submitEditor() },
       { keys: '⇧⏎', hint: 'newline', desc: 'Insert a newline — compose multi-line SQL' },
-      { keys: 'tab', hint: 'complete', desc: 'Accept completion · else cycle to the next pane', match: ['tab'], run: (s) => (s.completionsOn && s.completions.length > 0 ? s.acceptCompletion() : s.cycleFocus()) },
+      { keys: 'tab', hint: 'candidate+', desc: 'Select the next completion; without candidates, move pane', match: ['tab'], consume: true, primary: true, run: (s) => (s.completionsOn && s.completions.length > 0 ? s.moveCompletion(1) : s.cycleFocus()) },
+      { keys: '⇧tab', hint: 'candidate-', desc: 'Select the previous completion; without candidates, move pane', match: ['⇧tab'], consume: true, primary: true, run: (s) => (s.completionsOn && s.completions.length > 0 ? s.moveCompletion(-1) : s.cycleFocus()) },
       { keys: '^P/^N', hint: 'history', desc: 'Previous / next history entry', match: ['^p'], run: (s) => s.historyPrev() },
       { keys: '^P/^N', hint: 'history', desc: 'Previous / next history entry', match: ['^n'], run: (s) => s.historyNext() },
       { keys: '^T', hint: 'compl', desc: 'Toggle schema completion on/off', match: ['^t'], run: (s) => s.toggleCompletions() },
@@ -286,7 +304,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       // ^C is intercepted ahead of the context loop (dispatchKey) — doc-only here.
       { keys: '^C', hint: 'clear', desc: 'Clear the editor draft' },
       { keys: '^O', hint: 'hide', desc: 'Collapse the editor to its one-line echo bar (draft kept)', match: ['^o'], run: (s) => s.toggleEditorExpanded() },
-      { keys: 'esc', hint: 'grid', desc: 'Focus the results grid (the editor stays open)', match: ['escape'], run: (s) => s.focusPane('grid') },
+      { keys: 'esc', hint: 'dismiss/grid', desc: 'Dismiss visible completions; otherwise focus the results grid', match: ['escape'], consume: true, primary: true, run: (s) => (s.completionsOn && s.completions.length > 0 ? s.dismissCompletions() : s.focusPane('grid')) },
     ],
   },
   filter: {
@@ -294,7 +312,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
     bindings: [
       // ⏎ is owned by the native <input> (onSubmit) — documentation-only here.
       { keys: '⏎', hint: 'apply', desc: 'Apply the filter (empty clears it)' },
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelFilter() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel filter', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelFilter() },
     ],
   },
   treeFilter: {
@@ -302,29 +320,31 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
     bindings: [
       // ⏎ is owned by the sidebar's native <input> (onSubmit) — doc-only here.
       { keys: '⏎', hint: 'apply', desc: 'Keep the filter and return to the tree' },
-      { keys: 'esc', hint: 'clear', desc: 'Clear the filter', match: ['escape'], run: (s) => s.clearTreeFilter() },
+      { keys: 'esc', hint: 'clear', footer: 'esc clear filter', desc: 'Clear the filter', match: ['escape'], run: (s) => s.clearTreeFilter() },
     ],
   },
   confirm: {
     title: 'Confirm',
     bindings: [
-      { keys: 'y', hint: 'apply', desc: 'Apply the pending write', match: ['y', 'Y'], run: (s) => void s.confirmPending() },
-      { keys: 'n', hint: 'cancel', desc: 'Cancel', match: ['n', 'N', 'escape'], run: (s) => s.cancelPending() },
+      { keys: 'y', hint: 'apply', desc: 'Apply the pending write', match: ['y', 'Y'], primary: true, run: (s) => void s.confirmPending() },
+      { keys: 'n', hint: 'cancel', footer: 'n/esc cancel', desc: 'Cancel', match: ['n', 'N', 'escape'], primary: true, run: (s) => s.cancelPending() },
+      { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the statement and details', match: ['down', 'j'], run: (s) => s.scrollDialog(1) },
+      { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the statement and details', match: ['up', 'k'], run: (s) => s.scrollDialog(-1) },
       // Export confirms only: cycle CSV/JSON/SQL. A no-op on other confirms.
-      { keys: 'f', hint: 'format', desc: 'Cycle export format (CSV / JSON / SQL)', match: ['f'], run: (s) => s.cycleExportFormat() },
+      { keys: 'f', hint: 'format', desc: 'Cycle export format (CSV / JSON / SQL)', match: ['f'], primary: true, run: (s) => s.cycleExportFormat() },
     ],
   },
   connform: {
     title: 'New connection',
     bindings: [
-      { keys: '↑/↓', hint: 'field', desc: 'Move between the driver and fields', match: ['up'], run: (s) => s.connFormMove(-1) },
-      { keys: '↑/↓', hint: 'field', desc: 'Move between the driver and fields', match: ['down', 'tab'], run: (s) => s.connFormMove(1) },
+      { keys: '↑/↓', hint: 'field', desc: 'Move between the driver and fields', match: ['up', '⇧tab'], consume: true, run: (s) => s.connFormMove(-1) },
+      { keys: '↑/↓', hint: 'field', desc: 'Move between the driver and fields', match: ['down', 'tab'], consume: true, run: (s) => s.connFormMove(1) },
       { keys: '←/→', hint: 'cycle', desc: 'Cycle the driver / focused button (on that row)', match: ['left'], run: (s) => s.connFormCycle(-1) },
       { keys: '←/→', hint: 'cycle', desc: 'Cycle the driver / focused button (on that row)', match: ['right'], run: (s) => s.connFormCycle(1) },
       { keys: '^R', hint: 'reveal', desc: 'Show/hide the password', match: ['^r'], run: (s) => s.connFormToggleReveal() },
       { keys: '^T', hint: 'test', desc: 'Test the connection without saving', match: ['^t'], run: (s) => void s.connFormTest() },
       { keys: '⏎', hint: 'save', desc: 'Save — or press the focused button', match: ['return'], run: (s) => void s.connFormSubmit() },
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel', match: ['escape'], run: (s) => s.connFormCancel() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc close form', desc: 'Cancel', match: ['escape'], run: (s) => s.connFormCancel() },
     ],
     text: { onChar: (s, ch) => s.connFormType(ch), onErase: (s) => s.connFormBackspace() },
   },
@@ -335,7 +355,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value', match: ['up', 'k'], run: (s) => s.scrollCell(-1) },
       { keys: 'e', hint: 'edit', desc: 'Edit this cell in place', match: ['e'], run: (s) => s.beginEdit() },
       { keys: 'y', hint: 'copy', desc: 'Copy the full value to the clipboard', match: ['y'], run: (s, env) => { if (s.cellView) env.copy(formatCellValue(s.cellView.value).lines.join('\n')); } },
-      { keys: 'q/esc/⏎', hint: 'close', desc: 'Close the inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeCell() },
+      { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close cell', desc: 'Close the inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeCell() },
     ],
   },
   cellEdit: {
@@ -345,19 +365,25 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       // ⏎ inserts a newline; ADR 0011) — documentation-only rows.
       { keys: '^S', hint: 'save', desc: 'Save the change (stages an update confirm)' },
       { keys: '⏎', hint: 'newline', desc: 'Insert a newline — edit multi-line values' },
-      { keys: 'esc', hint: 'view', desc: 'Discard the edit — back to the value view', match: ['escape'], run: (s) => s.cancelEdit() },
+      { keys: 'esc', hint: 'view', footer: 'esc discard edit', desc: 'Discard the edit — back to the value view', match: ['escape'], run: (s) => s.cancelEdit() },
     ],
   },
   exporting: {
     title: 'Exporting',
     bindings: [
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel the export (discards the partial file)', match: ['escape'], run: (s) => s.cancelExport() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel export', desc: 'Cancel the export (discards the partial file)', match: ['escape'], run: (s) => s.cancelExport() },
+    ],
+  },
+  querying: {
+    title: 'Running query',
+    bindings: [
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel query', desc: 'Cancel the running query', match: ['escape'], run: (s) => s.cancelQuery() },
     ],
   },
   generating: {
     title: 'Ask AI — generating',
     bindings: [
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel SQL generation', match: ['escape'], run: (s) => s.cancelAssistant() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel AI', desc: 'Cancel SQL generation', match: ['escape'], run: (s) => s.cancelAssistant() },
     ],
   },
   nl: {
@@ -366,7 +392,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       // Prompt history and ⏎ are owned by the native <input> — documentation-only here.
       { keys: '↑/↓', hint: 'history', desc: 'Recall previous / next submitted prompt' },
       { keys: '⏎', hint: 'generate', desc: 'Generate SQL (always reviewed before running)' },
-      { keys: 'esc', hint: 'cancel', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelAssistant() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc close ask', desc: 'Cancel', match: ['escape'], run: (s) => s.cancelAssistant() },
     ],
   },
 };
@@ -382,27 +408,30 @@ const NAV: ReadonlySet<KeyContext> = new Set<KeyContext>(['sidebar', 'grid', 'dd
 export const widestHelpDesc: number = Math.max(
   ...Object.values(GROUPS).flatMap((g) => g.bindings.map((b) => b.desc.length)),
   ...GLOBAL.map((b) => b.desc.length),
+  ACTION_SEARCH.desc.length,
 );
 
 const NAMED: ReadonlySet<string> = new Set([
-  'up', 'down', 'left', 'right', 'return', 'escape', 'tab', 'backspace', 'delete', 'f12',
+  'up', 'down', 'left', 'right', 'return', 'escape', 'tab', 'backspace', 'delete', 'f1', 'f12',
 ]);
 
 const usable = (b: KeyBinding, f: KeyFlags): boolean => !b.enabled || b.enabled(f);
 
 /** Does this key event satisfy one of a binding's match tokens?
- *  Token forms: `^⇧x` = ctrl+shift chord, `^x` = ctrl chord, a NAMED key, else a
- *  literal glyph. `^⇧x` matches the char as either the base name or the shifted
- *  sequence, so it fires whether the terminal reports `-` or `_` for that key. */
+ *  Token forms: `^⇧x` = ctrl+shift chord, `^x` = ctrl chord, `⇧name` = shifted
+ *  named key, a NAMED key, else a literal glyph. `^⇧x` accepts the base name or
+ *  shifted sequence, so it survives either terminal representation. */
 const hits = (b: KeyBinding, key: KeyEvent, ch: string | null): boolean =>
   (b.match ?? []).some((t) =>
     t.startsWith('^⇧')
       ? key.ctrl && key.shift && (key.name === t.slice(2) || key.sequence === t.slice(2))
       : t.startsWith('^')
         ? key.ctrl && key.name === t.slice(1)
-        : NAMED.has(t)
-          ? key.name === t
-          : ch === t,
+        : t.startsWith('⇧')
+          ? key.shift && !key.ctrl && key.name === t.slice(1)
+          : NAMED.has(t)
+            ? !key.shift && key.name === t
+            : ch === t,
   );
 
 /** The de-duplicated bindings to *show* for a context (the table repeats a row
@@ -419,6 +448,9 @@ const shown = (context: KeyContext, flags: KeyFlags): KeyBinding[] => {
 /** Exits pinned to the end of every navigational footer, in a fixed order: the
  *  always-there way out (quit) and into the full reference (help). */
 const FOOTER_EXITS: readonly string[] = ['quit', 'help'];
+
+const footerOf = (binding: KeyBinding): string =>
+  binding.footer ?? `${binding.keys} ${binding.hint}`;
 
 /**
  * Compact one-line footer for the active context: the curated *primary* bindings
@@ -439,16 +471,17 @@ export const footerHints = (context: KeyContext, flags: KeyFlags): string => {
   ];
   const primaries = candidates.filter((b) => b.primary);
   const pick = primaries.length > 0 ? primaries : candidates;
-  const hints = pick.map((b) => `${b.keys} ${b.hint}`);
+  const hints = pick.map(footerOf);
   if (nav) {
     for (const hint of FOOTER_EXITS) {
       const b = GLOBAL.find((g) => g.hint === hint && usable(g, flags));
       if (b) {
-        const s = `${b.keys} ${b.hint}`;
+        const s = footerOf(b);
         if (!hints.includes(s)) hints.push(s);
       }
     }
   }
+  hints.push(footerOf(ACTION_SEARCH));
   return hints.join(' · ');
 };
 
@@ -458,7 +491,80 @@ export const helpGroups = (context: KeyContext, flags: KeyFlags): KeyGroup[] => 
   if (NAV.has(context)) {
     groups.push({ title: 'Global', bindings: GLOBAL.filter((b) => usable(b, flags)) });
   }
+  groups.push({ title: 'System', bindings: [ACTION_SEARCH] });
   return groups;
+};
+
+export interface ActionEntry {
+  readonly id: string;
+  readonly scope: string;
+  readonly keys: string;
+  readonly label: string;
+  readonly desc: string;
+  readonly run: NonNullable<KeyBinding['run']>;
+}
+
+type RunnableBinding = KeyBinding & { readonly run: NonNullable<KeyBinding['run']> };
+
+/** A paired gesture row (up/down, previous/next, scroll both ways) has no single
+ *  honest action to run from a palette selection. Keep those in keyboard help,
+ *  but exclude both halves from F1 instead of silently running the first one. */
+const unambiguousActions = (
+  bindings: readonly KeyBinding[],
+  flags: KeyFlags,
+): readonly RunnableBinding[] => {
+  const runnable = bindings.filter(
+    (binding): binding is RunnableBinding =>
+      Boolean(binding.run) && usable(binding, flags),
+  );
+  const counts = new Map<string, number>();
+  for (const binding of runnable) {
+    const identity = `${binding.hint}:${binding.desc}`;
+    counts.set(identity, (counts.get(identity) ?? 0) + 1);
+  }
+  return runnable.filter(
+    (binding) => counts.get(`${binding.hint}:${binding.desc}`) === 1,
+  );
+};
+
+/** Runnable commands for F1 search. Local and global actions both come from the
+ *  keymap rows above. Paired directional gestures stay in keyboard help because
+ *  a single palette row cannot represent which half to run. Text-capturing
+ *  contexts suppress global KEYS, not explicit palette execution. */
+export const actionEntries = (
+  context: KeyContext,
+  flags: KeyFlags,
+  query: string,
+): readonly ActionEntry[] => {
+  const local = unambiguousActions(GROUPS[context].bindings, flags).map((binding) => ({
+    scope: GROUPS[context].title,
+    binding,
+  }));
+  const global = unambiguousActions(GLOBAL, flags).map((binding) => ({
+    scope: 'Global',
+    binding,
+  }));
+  const seen = new Set<string>();
+  const entries: ActionEntry[] = [];
+  for (const { scope, binding } of [...local, ...global]) {
+    const id = `${binding.hint}:${binding.desc}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    entries.push({
+      id,
+      scope,
+      keys: binding.keys,
+      label: binding.hint,
+      desc: binding.desc,
+      run: binding.run,
+    });
+  }
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return entries;
+  return entries.filter((entry) => {
+    const haystack = `${entry.keys} ${entry.label} ${entry.desc} ${entry.scope}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
 };
 
 /**
@@ -478,12 +584,42 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
   }
 
   const ch = printableChar(key);
+  const flags = deriveKeyFlags(s);
+  const context = deriveContext(s);
+
+  if (key.name === 'f1') {
+    key.preventDefault();
+    if (s.actionPalette) s.closeActions();
+    else s.openActions();
+    return;
+  }
+
+  if (s.actionPalette) {
+    key.preventDefault();
+    const entries = actionEntries(context, flags, s.actionPalette.query);
+    if (key.name === 'escape') s.closeActions();
+    else if (key.name === 'up' || (key.name === 'tab' && key.shift)) {
+      s.moveAction(-1, entries.length);
+    } else if (key.name === 'down' || key.name === 'tab') s.moveAction(1, entries.length);
+    else if (key.name === 'backspace' || key.name === 'delete') {
+      s.setActionQuery(s.actionPalette.query.slice(0, -1));
+    } else if (key.name === 'return') {
+      const selected = entries[s.actionPalette.index];
+      s.closeActions();
+      selected?.run(s, env);
+    } else if (ch !== null && !key.ctrl && !key.meta) {
+      s.setActionQuery(s.actionPalette.query + ch);
+    }
+    return;
+  }
 
   // The error dialog (auto-popped on failure) swallows input until dismissed —
   // but only while it is the layer actually on screen: a staged confirm and the
   // connection form render above it, and they must keep their keys.
   if (errorDialogShowing(s)) {
     if (key.name === 'escape' || key.name === 'return') s.setErrorDetails(false);
+    else if (key.name === 'down' || ch === 'j') s.scrollDialog(1);
+    else if (key.name === 'up' || ch === 'k') s.scrollDialog(-1);
     return;
   }
 
@@ -497,12 +633,13 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
     else if (key.name === 'up' || ch === 'k') s.scrollHelp(-1);
     return;
   }
-  const flags = deriveKeyFlags(s);
-  const context = deriveContext(s);
   const group = GROUPS[context];
 
   for (const b of group.bindings) {
-    if (b.run && usable(b, flags) && hits(b, key, ch)) return b.run(s, env);
+    if (b.run && usable(b, flags) && hits(b, key, ch)) {
+      if (b.consume) key.preventDefault();
+      return b.run(s, env);
+    }
   }
   if (NAV.has(context)) {
     for (const b of GLOBAL) {

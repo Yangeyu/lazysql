@@ -22,6 +22,7 @@ import { theme, INPUT_CURSOR, driverColor } from '../theme/theme.ts';
 import { dialectLabel, shortTag } from '../tree/tree.ts';
 import { Caret } from './Caret.tsx';
 import { Overlay } from './Overlay.tsx';
+import { truncateByWidth } from './wrapText.ts';
 
 const LABEL_COL = 10;
 
@@ -44,8 +45,7 @@ interface Props {
   readonly onButton: (index: number) => void;
 }
 
-const clip = (s: string, w: number): string =>
-  s.length > w ? s.slice(0, Math.max(0, w - 1)) + '…' : s;
+const clip = truncateByWidth;
 
 /** The masked password field: bullets (or the clear value under ^R), with the
  *  shared caret. The one field that can't be a native <input> (no mask there). */
@@ -97,8 +97,8 @@ const ConnectionFormImpl = ({
   const driverName = dialectLabel(form.driver);
   const arrow = driverFocused ? theme.accent : theme.border;
 
-  const width = Math.max(44, Math.min(termCols - 8, 76));
-  const innerW = width - 4; // border (2) + paddingX (2)
+  const width = Math.max(1, Math.min(termCols - 2, 76));
+  const innerW = Math.max(1, width - 4); // border (2) + paddingX (2)
   const feedback = form.error !== null || form.probe !== null;
   // header + blank + driver + blank + fields + (blank + feedback) + blank +
   // buttons, inside the border (+2).
@@ -107,7 +107,7 @@ const ConnectionFormImpl = ({
   // Explicit value width: the marker+label column and the right-hand hint are
   // reserved so a long value can never paint over its neighbors.
   const valueWidth = (f: ConnFormField): number =>
-    innerW - 2 - LABEL_COL - (f.hint ? f.hint.length + 3 : 0);
+    Math.max(1, innerW - 2 - LABEL_COL - (f.hint ? f.hint.length + 3 : 0));
 
   return (
     <Overlay termRows={termRows} termCols={termCols} width={width} height={height}>

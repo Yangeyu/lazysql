@@ -20,6 +20,7 @@ import type {
   Tx,
   SourceId,
   SqlDumpable,
+  SqlVocabulary,
 } from '../../../domain/datasource/DataSource.ts';
 import {
   Capability,
@@ -69,7 +70,8 @@ export class SqlDataSource
     RowEditable,
     WriteErrorExplainable,
     Transactional,
-    SqlDumpable
+    SqlDumpable,
+    SqlVocabulary
 {
   constructor(
     readonly id: SourceId,
@@ -81,7 +83,7 @@ export class SqlDataSource
     if (relationsQuery && parseRelations) {
       this.relations = async (signal) => {
         throwIfAborted(signal);
-        return parseRelations(await this.runQuery(relationsQuery()));
+        return parseRelations(await this.runQuery(relationsQuery(), signal));
       };
     }
 
@@ -95,7 +97,7 @@ export class SqlDataSource
         // A failed batch is not a failed catalog: returning empty lets the
         // caller fall back to per-object describes — slower, never wrong.
         try {
-          return parse(await this.runQuery(query));
+          return parse(await this.runQuery(query, signal));
         } catch {
           return new Map();
         }
@@ -134,6 +136,7 @@ export class SqlDataSource
   capabilities(): CapabilitySet {
     return new CapabilitySet([
       Capability.Query,
+      Capability.SqlVocabulary,
       Capability.SchemaIntrospect,
       Capability.Browse,
       Capability.BrowsePreview,
@@ -145,9 +148,13 @@ export class SqlDataSource
 
   // ── Queryable ───────────────────────────────────────────────────────────
 
+  completionKeywords(): readonly string[] {
+    return this.dialect.completionKeywords;
+  }
+
   async execute(query: Query, signal?: AbortSignal): Promise<ResultSet> {
     throwIfAborted(signal);
-    const raw = await this.runQuery(query);
+    const raw = await this.runQuery(query, signal);
     return toResultSet(raw, this.dialect);
   }
 
@@ -192,7 +199,7 @@ export class SqlDataSource
     signal?: AbortSignal,
   ): Promise<ResultSet> {
     throwIfAborted(signal);
-    const raw = await this.runQuery(this.dialect.browseQuery(ref, spec));
+    const raw = await this.runQuery(this.dialect.browseQuery(ref, spec), signal);
     const rs = toResultSet(raw, this.dialect);
     // A full page implies there may be more rows beyond this window.
     return { ...rs, truncated: rs.rows.length >= spec.page.limit };
@@ -204,7 +211,7 @@ export class SqlDataSource
     signal?: AbortSignal,
   ): Promise<number> {
     throwIfAborted(signal);
-    const raw = await this.runQuery(this.dialect.countQuery(ref, filter));
+    const raw = await this.runQuery(this.dialect.countQuery(ref, filter), signal);
     return Number(raw.rows[0]?.[0] ?? 0);
   }
 
@@ -303,9 +310,12 @@ export class SqlDataSource
 
   // ── internals ───────────────────────────────────────────────────────────
 
-  private async runQuery(query: Query): Promise<RawResult> {
+  private async runQuery(query: Query, signal?: AbortSignal): Promise<RawResult> {
     try {
-      return await this.driver.run(query.text, query.params ?? []);
+      throwIfAborted(signal);
+      const result = await this.driver.run(query.text, query.params ?? [], signal);
+      throwIfAborted(signal);
+      return result;
     } catch (cause) {
       throw asQueryError(cause);
     }

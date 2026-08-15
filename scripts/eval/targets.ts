@@ -1,0 +1,303 @@
+/**
+ * Database targets for the NL→SQL evaluation matrix. The runner depends on this
+ * small lifecycle contract; each target owns database creation, dialect DDL,
+ * seeding, and cleanup. Write-case isolation is transactional in the judge so
+ * generated schema-qualified SQL sees the exact same namespace as generation.
+ */
+
+import { createDataSource } from '../../src/adapters/datasource/registry.ts';
+import type { ConnectionProfile } from '../../src/domain/connection/ConnectionProfile.ts';
+import {
+  asQueryable,
+  type DataSource,
+  type Queryable,
+} from '../../src/domain/datasource/DataSource.ts';
+import { sql } from '../../src/domain/query/Query.ts';
+import { fixtureData } from './fixtureData.ts';
+
+export type EvalDialect = 'sqlite' | 'postgres' | 'mysql';
+
+export interface EvalDatabase {
+  readonly dialect: EvalDialect;
+  readonly profile: ConnectionProfile;
+  readonly source: DataSource;
+  readonly queryable: Queryable;
+  dispose(): Promise<void>;
+}
+
+interface TargetDefinition {
+  readonly dialect: EvalDialect;
+  prepareMain(): Promise<EvalDatabase>;
+}
+
+const SQLITE_FILE = 'data/sample.db';
+const MAIN_DATABASE = 'lazysql_eval';
+const SAFE_DATABASE = /^lazysql_eval(?:_[a-f0-9]+)?$/;
+
+const profileFor = (
+  dialect: EvalDialect,
+  id: string,
+  databaseOrFile: string,
+): ConnectionProfile => {
+  switch (dialect) {
+    case 'sqlite':
+      return { id, name: id, driver: 'sqlite', options: { file: databaseOrFile } };
+    case 'postgres':
+      return {
+        id,
+        name: id,
+        driver: 'postgres',
+        options: {
+          connectionString: `postgres://lazysql:lazysql@localhost:55432/${databaseOrFile}`,
+        },
+      };
+    case 'mysql':
+      return {
+        id,
+        name: id,
+        driver: 'mysql',
+        options: {
+          connectionString: `mysql://root:root@localhost:33060/${databaseOrFile}`,
+        },
+      };
+  }
+};
+
+const open = async (
+  dialect: EvalDialect,
+  id: string,
+  databaseOrFile: string,
+  dispose: (source: DataSource) => Promise<void>,
+): Promise<EvalDatabase> => {
+  const profile = profileFor(dialect, id, databaseOrFile);
+  const created = await createDataSource(profile);
+  if (!created.ok) throw created.error;
+  const connected = await created.value.connect();
+  if (!connected.ok) throw connected.error;
+  const queryable = asQueryable(created.value);
+  if (!queryable) {
+    await created.value.disconnect();
+    throw new Error(`${dialect} evaluation source is not queryable`);
+  }
+  return {
+    dialect,
+    profile,
+    source: created.value,
+    queryable,
+    dispose: async () => dispose(created.value),
+  };
+};
+
+const adminProfile = (dialect: Exclude<EvalDialect, 'sqlite'>): ConnectionProfile =>
+  profileFor(dialect, `eval-${dialect}-admin`, dialect === 'postgres' ? 'postgres' : 'mysql');
+
+const withAdmin = async (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  fn: (queryable: Queryable) => Promise<void>,
+): Promise<void> => {
+  const created = await createDataSource(adminProfile(dialect));
+  if (!created.ok) throw created.error;
+  const connected = await created.value.connect();
+  if (!connected.ok) throw connected.error;
+  const queryable = asQueryable(created.value);
+  if (!queryable) throw new Error(`${dialect} admin source is not queryable`);
+  try {
+    await fn(queryable);
+  } finally {
+    await created.value.disconnect();
+  }
+};
+
+const recreateDatabase = async (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  database: string,
+): Promise<void> => {
+  if (!SAFE_DATABASE.test(database)) throw new Error(`unsafe evaluation database name: ${database}`);
+  await withAdmin(dialect, async (queryable) => {
+    if (dialect === 'postgres') {
+      await queryable.execute(sql(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = '${database}' AND pid <> pg_backend_pid()`,
+      ));
+      await queryable.execute(sql(`DROP DATABASE IF EXISTS "${database}"`));
+      await queryable.execute(sql(`CREATE DATABASE "${database}"`));
+    } else {
+      await queryable.execute(sql(`DROP DATABASE IF EXISTS \`${database}\``));
+      await queryable.execute(sql(`CREATE DATABASE \`${database}\``));
+    }
+  });
+};
+
+const dropDatabase = async (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  database: string,
+): Promise<void> => {
+  if (!SAFE_DATABASE.test(database)) throw new Error(`unsafe evaluation database name: ${database}`);
+  await withAdmin(dialect, async (queryable) => {
+    if (dialect === 'postgres') {
+      await queryable.execute(sql(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = '${database}' AND pid <> pg_backend_pid()`,
+      ));
+      await queryable.execute(sql(`DROP DATABASE IF EXISTS "${database}"`));
+    } else {
+      await queryable.execute(sql(`DROP DATABASE IF EXISTS \`${database}\``));
+    }
+  });
+};
+
+const ddlFor = (dialect: Exclude<EvalDialect, 'sqlite'>): readonly string[] => {
+  const identity = dialect === 'postgres'
+    ? 'INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY'
+    : 'INTEGER AUTO_INCREMENT PRIMARY KEY';
+  const text = dialect === 'postgres' ? 'TEXT' : 'VARCHAR(255)';
+  const amount = dialect === 'postgres' ? 'NUMERIC(12,2)' : 'DECIMAL(12,2)';
+  return [
+    `CREATE TABLE users (
+      id ${identity},
+      name ${text} NOT NULL,
+      email ${text} NOT NULL UNIQUE,
+      active BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at DATE NOT NULL
+    )`,
+    `CREATE TABLE orders (
+      id ${identity},
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      amount ${amount} NOT NULL,
+      status ${text} NOT NULL,
+      placed_at DATE NOT NULL
+    )`,
+    `CREATE TABLE couriers (
+      id ${identity},
+      label ${text} NOT NULL
+    )`,
+    `CREATE TABLE shipments (
+      id ${identity},
+      parcel_of INTEGER NOT NULL REFERENCES orders(id),
+      handled_by INTEGER NOT NULL REFERENCES couriers(id),
+      dispatched_at DATE NOT NULL
+    )`,
+    `CREATE TABLE transfers (
+      id ${identity},
+      origin INTEGER NOT NULL REFERENCES users(id),
+      destination INTEGER NOT NULL REFERENCES users(id),
+      amount ${amount} NOT NULL
+    )`,
+  ];
+};
+
+const placeholders = (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  rows: number,
+  columns: number,
+): string => {
+  let index = 0;
+  return Array.from({ length: rows }, () =>
+    `(${Array.from({ length: columns }, () => dialect === 'postgres' ? `$${++index}` : '?').join(', ')})`
+  ).join(', ');
+};
+
+const insert = async (
+  queryable: Queryable,
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  table: string,
+  columns: readonly string[],
+  rows: readonly (readonly unknown[])[],
+): Promise<void> => {
+  const batchSize = 100;
+  for (let offset = 0; offset < rows.length; offset += batchSize) {
+    const batch = rows.slice(offset, offset + batchSize);
+    await queryable.execute(sql(
+      `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${placeholders(dialect, batch.length, columns.length)}`,
+      batch.flat(),
+    ));
+  }
+};
+
+const seed = async (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  queryable: Queryable,
+): Promise<void> => {
+  for (const statement of ddlFor(dialect)) await queryable.execute(sql(statement));
+  await insert(queryable, dialect, 'users', ['id', 'name', 'email', 'active', 'created_at'],
+    fixtureData.users.map((user) => [user.id, user.name, user.email, user.active, user.createdAt]));
+  await insert(queryable, dialect, 'orders', ['id', 'user_id', 'amount', 'status', 'placed_at'],
+    fixtureData.orders.map((order) => [order.id, order.userId, order.amount, order.status, order.placedAt]));
+  await insert(queryable, dialect, 'couriers', ['id', 'label'],
+    fixtureData.couriers.map((courier) => [courier.id, courier.label]));
+  await insert(queryable, dialect, 'shipments', ['id', 'parcel_of', 'handled_by', 'dispatched_at'],
+    fixtureData.shipments.map((shipment) => [
+      shipment.id,
+      shipment.parcelOf,
+      shipment.handledBy,
+      shipment.dispatchedAt,
+    ]));
+  await insert(queryable, dialect, 'transfers', ['id', 'origin', 'destination', 'amount'],
+    fixtureData.transfers.map((transfer) => [
+      transfer.id,
+      transfer.origin,
+      transfer.destination,
+      transfer.amount,
+    ]));
+  if (dialect === 'postgres') {
+    for (const table of ['users', 'orders', 'couriers', 'shipments', 'transfers']) {
+      await queryable.execute(sql(
+        `SELECT setval(pg_get_serial_sequence('${table}', 'id'), (SELECT MAX(id) FROM ${table}))`,
+      ));
+    }
+  }
+};
+
+const prepareServerDatabase = async (
+  dialect: Exclude<EvalDialect, 'sqlite'>,
+  database: string,
+): Promise<EvalDatabase> => {
+  await recreateDatabase(dialect, database);
+  const db = await open(
+    dialect,
+    `eval-${dialect}-${database}`,
+    database,
+    async (source) => {
+      await source.disconnect();
+      await dropDatabase(dialect, database);
+    },
+  );
+  try {
+    await seed(dialect, db.queryable);
+    return db;
+  } catch (error) {
+    await db.dispose();
+    throw error;
+  }
+};
+
+const sqliteTarget: TargetDefinition = {
+  dialect: 'sqlite',
+  prepareMain: () => open('sqlite', 'eval-sqlite', SQLITE_FILE, (source) => source.disconnect()),
+};
+
+const serverTarget = (dialect: Exclude<EvalDialect, 'sqlite'>): TargetDefinition => ({
+  dialect,
+  prepareMain: () => prepareServerDatabase(dialect, MAIN_DATABASE),
+});
+
+const TARGETS: Readonly<Record<EvalDialect, TargetDefinition>> = {
+  sqlite: sqliteTarget,
+  postgres: serverTarget('postgres'),
+  mysql: serverTarget('mysql'),
+};
+
+export const targetFor = (dialect: EvalDialect): TargetDefinition => TARGETS[dialect];
+
+export const parseTargetList = (raw: string | undefined): readonly EvalDialect[] => {
+  const values = (raw ?? 'sqlite,postgres,mysql').split(',').filter(Boolean);
+  const targets: EvalDialect[] = [];
+  for (const value of values) {
+    if (value !== 'sqlite' && value !== 'postgres' && value !== 'mysql') {
+      throw new Error(`unknown eval target "${value}" — use sqlite,postgres,mysql`);
+    }
+    if (!targets.includes(value)) targets.push(value);
+  }
+  if (targets.length === 0) throw new Error('eval target list cannot be empty');
+  return targets;
+};

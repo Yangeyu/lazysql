@@ -11,7 +11,28 @@ on:
     tags: ['v*']
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test
+      - run: bun run test:contracts:live
+      - name: Cross-dialect NL-to-SQL evaluation
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+        run: bun run eval:full
+      - name: Live database logs
+        if: failure()
+        run: docker compose -f docker-compose.test.yml logs --no-color
+      - name: Stop live databases
+        if: always()
+        run: docker compose -f docker-compose.test.yml down
+
   binaries:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:

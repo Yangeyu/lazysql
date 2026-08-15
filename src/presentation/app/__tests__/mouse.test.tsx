@@ -157,6 +157,49 @@ test('clicking a cell selects its column, not just its row', async () => {
   h.cleanup();
 });
 
+test('clicking Data / DDL tabs switches the browsed object view', async () => {
+  const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
+    width: 120,
+    height: 30,
+  });
+  await h.until((frame) => frame.includes('Tables'));
+  h.enter();
+  await h.until((frame) => frame.includes('alpha'));
+
+  const tabsY = lineY(h, ' DDL ');
+  const ddlX = h.frame().split('\n')[tabsY]!.indexOf('DDL') + 1;
+  await h.click(ddlX, tabsY);
+  await h.until((frame) => frame.includes('CREATE TABLE'));
+
+  const dataY = lineY(h, ' Data ');
+  const dataX = h.frame().split('\n')[dataY]!.indexOf('Data') + 1;
+  await h.click(dataX, dataY);
+  await h.until((frame) => frame.includes('alpha'));
+  h.cleanup();
+});
+
+test('clicking a grid header selects that column and cycles its sort', async () => {
+  const h = await renderTest(<Root connectionService={svc} initial={profile} />, {
+    width: 120,
+    height: 30,
+  });
+  await h.until((frame) => frame.includes('Tables'));
+  h.enter();
+  await h.until((frame) => frame.includes('gamma'));
+
+  const clickName = async (): Promise<void> => {
+    const y = lineY(h, h.frame().includes('name ▲') ? 'name ▲' : 'name');
+    const x = h.frame().split('\n')[y]!.indexOf('name') + 1;
+    await h.click(x, y);
+  };
+  await clickName();
+  await h.until((frame) => frame.includes('name ▲'));
+  await clickName();
+  const frame = await h.until((next) => next.includes('name ▼'));
+  expect(frame.indexOf('gamma')).toBeLessThan(frame.indexOf('alpha'));
+  h.cleanup();
+});
+
 test('dragging over grid text selects it and copies to the clipboard', async () => {
   const copied: string[] = [];
   const clipboard = { write: (t: string) => copied.push(t) };
@@ -199,7 +242,7 @@ test('dragging over the collapsed SQL echo copies exact text without entering th
   expect(h.selectedText()).toBe('SELECT');
   expect(copied).toContain('SELECT');
   expect(h.frame()).toContain('DATA'); // mouse selection leaves keyboard focus on the grid
-  expect(h.frame()).not.toContain('⏎ run'); // and does not expand the echo bar
+  expect(h.frame()).not.toContain('⏎ accept/run'); // and does not expand the echo bar
   h.cleanup();
 });
 
@@ -213,7 +256,7 @@ test('clicking the expanded SQL pane focuses the editor and accepts typing', asy
   await h.until((f) => f.includes('alpha'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 42');
   h.esc();
   await h.until((f) => hasContext(f, 'DATA') && f.includes('SELECT 42'));
@@ -240,7 +283,7 @@ test('dragging over an expanded SQL draft focuses it while preserving copy', asy
   await h.until((f) => f.includes('alpha'));
 
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('SELECT 42 AS exact_copy');
   h.esc();
   await h.until((f) => f.includes('DATA') && f.includes('exact_copy'));

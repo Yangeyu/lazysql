@@ -44,10 +44,12 @@
     "build:npm": "bun scripts/build-npm.ts",
     "seed": "bun run scripts/seed.ts",
     "eval": "bun scripts/eval-nl2sql.ts",
+    "eval:full": "bun scripts/eval-nl2sql.ts --targets sqlite,postgres,mysql --require-provider --require-targets",
     "typecheck": "tsc --noEmit",
     "changelog": "git-cliff -o CHANGELOG.md",
     "release": "bun scripts/release.ts",
     "test": "bun test",
+    "test:contracts:live": "bun scripts/test-live-contracts.ts",
     "commitlint": "commitlint --edit",
     "prepare": "git config core.hooksPath .githooks"
   },

@@ -5,6 +5,7 @@
 
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
+import { fixtureData } from './eval/fixtureData.ts';
 
 const DB_PATH = 'data/sample.db';
 
@@ -83,23 +84,18 @@ db.exec(`
 `);
 
 const insertUser = db.prepare(
-  'INSERT INTO users (name, email, active, created_at) VALUES (?, ?, ?, ?)',
+  'INSERT INTO users (id, name, email, active, created_at) VALUES (?, ?, ?, ?, ?)',
 );
 const insertOrder = db.prepare(
-  'INSERT INTO orders (user_id, amount, status, placed_at) VALUES (?, ?, ?, ?)',
+  'INSERT INTO orders (id, user_id, amount, status, placed_at) VALUES (?, ?, ?, ?, ?)',
 );
-const insertCourier = db.prepare('INSERT INTO couriers (label) VALUES (?)');
+const insertCourier = db.prepare('INSERT INTO couriers (id, label) VALUES (?, ?)');
 const insertShipment = db.prepare(
-  'INSERT INTO shipments (parcel_of, handled_by, dispatched_at) VALUES (?, ?, ?)',
+  'INSERT INTO shipments (id, parcel_of, handled_by, dispatched_at) VALUES (?, ?, ?, ?)',
 );
 const insertTransfer = db.prepare(
-  'INSERT INTO transfers (origin, destination, amount) VALUES (?, ?, ?)',
+  'INSERT INTO transfers (id, origin, destination, amount) VALUES (?, ?, ?, ?)',
 );
-
-const FIRST = ['Alice', 'Bob', 'Carol', 'Dan', 'Eve', 'Frank', 'Grace', 'Heidi'];
-
-const day = (n: number) =>
-  `2026-${String(1 + (n % 12)).padStart(2, '0')}-${String(1 + (n % 27)).padStart(2, '0')}`;
 
 /**
  * Orders are deliberately UNEVEN, because this database is also the fixture for
@@ -112,24 +108,6 @@ const day = (n: number) =>
  *   - users 101–120 have no orders at all → inner and outer joins differ
  *   - statuses are skewed (120/75/60/45) → exactly one most-common status
  */
-const HEAVY = [12, 9, 8, 7, 6];
-const ORDER_OWNER: number[] = [];
-HEAVY.forEach((n, i) => {
-  for (let k = 0; k < n; k++) ORDER_OWNER.push(i + 1);
-});
-for (let owner = HEAVY.length + 1; ORDER_OWNER.length < 300; ) {
-  ORDER_OWNER.push(owner);
-  owner = owner >= 100 ? HEAVY.length + 1 : owner + 1;
-}
-
-const STATUS_RUNS: ReadonlyArray<readonly [string, number]> = [
-  ['paid', 120],
-  ['pending', 75],
-  ['shipped', 60],
-  ['refunded', 45],
-];
-const STATUS_POOL = STATUS_RUNS.flatMap(([s, n]) => Array<string>(n).fill(s));
-
 /**
  * The delivery sub-domain is skewed for the same reason orders are: every
  * question over it must have exactly one right answer.
@@ -140,44 +118,35 @@ const STATUS_POOL = STATUS_RUNS.flatMap(([s, n]) => Array<string>(n).fill(s));
  *     3×120, 2×130, 1×140) → "most transferred out" is unique under either
  *     reading, so the question cannot be measuring its own ambiguity
  */
-const COURIERS = ['Aurora Freight', 'Borealis Post', 'Cinder Lines', 'Delta Haul'];
-const COURIER_LOAD = [80, 60, 40, 20];
-/** [origin user, how many transfers, amount each] */
-const TRANSFER_OUT: ReadonlyArray<readonly [number, number, number]> = [
-  [3, 5, 100],
-  [7, 4, 110],
-  [11, 3, 120],
-  [2, 2, 130],
-  [5, 1, 140],
-];
-
 const tx = db.transaction(() => {
-  for (let i = 1; i <= 120; i++) {
-    const name = `${FIRST[i % FIRST.length]} ${String.fromCharCode(65 + (i % 26))}.`;
-    insertUser.run(name, `user${i}@example.com`, i % 5 === 0 ? 0 : 1, day(i));
+  for (const user of fixtureData.users) {
+    insertUser.run(user.id, user.name, user.email, user.active, user.createdAt);
   }
-  for (let i = 0; i < 300; i++) {
+  for (const order of fixtureData.orders) {
     insertOrder.run(
-      ORDER_OWNER[i]!,
-      Math.round((10 + ((i + 1) * 7.3) % 500) * 100) / 100,
-      // 7 is coprime with 300, so this permutes the pool: the skew is preserved
-      // while statuses stay mixed across users instead of arriving in blocks.
-      STATUS_POOL[(i * 7) % 300]!,
-      day(i + 1),
+      order.id,
+      order.userId,
+      order.amount,
+      order.status,
+      order.placedAt,
     );
   }
-  for (const label of COURIERS) insertCourier.run(label);
-  let parcel = 0;
-  COURIER_LOAD.forEach((load, i) => {
-    for (let k = 0; k < load; k++) {
-      parcel += 1;
-      insertShipment.run(parcel, i + 1, day(parcel));
-    }
-  });
-  for (const [origin, count, each] of TRANSFER_OUT) {
-    // Any recipient but the sender; the questions never ask about the far side,
-    // so its only job is to keep the second key into `users` honest.
-    for (let k = 0; k < count; k++) insertTransfer.run(origin, (origin % 120) + 1, each);
+  for (const courier of fixtureData.couriers) insertCourier.run(courier.id, courier.label);
+  for (const shipment of fixtureData.shipments) {
+    insertShipment.run(
+      shipment.id,
+      shipment.parcelOf,
+      shipment.handledBy,
+      shipment.dispatchedAt,
+    );
+  }
+  for (const transfer of fixtureData.transfers) {
+    insertTransfer.run(
+      transfer.id,
+      transfer.origin,
+      transfer.destination,
+      transfer.amount,
+    );
   }
 });
 tx();

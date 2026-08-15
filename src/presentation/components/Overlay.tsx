@@ -39,7 +39,7 @@ interface Props {
  *  enough for long SQL and driver detail, clamped with a margin on narrow
  *  terminals. Content-sized overlays (help, cell inspector) size themselves. */
 export const dialogWidth = (termCols: number): number =>
-  Math.max(34, Math.min(termCols - 8, 100));
+  Math.max(1, Math.min(termCols - 2, 100));
 
 const OverlayImpl = ({
   termRows,
@@ -51,8 +51,8 @@ const OverlayImpl = ({
   children,
 }: Props) => {
   // Clamp to the screen, then center via absolute insets.
-  const w = Math.max(4, Math.min(width, termCols));
-  const h = Math.max(3, Math.min(height, termRows));
+  const w = Math.max(1, Math.min(width, termCols));
+  const h = Math.max(1, Math.min(height, termRows));
   const left = Math.max(0, Math.floor((termCols - w) / 2));
   const top = Math.max(0, Math.floor((termRows - h) / 2));
 

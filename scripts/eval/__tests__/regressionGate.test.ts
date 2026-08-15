@@ -12,6 +12,7 @@ const identity: EvalIdentity = {
   fingerprint: 'fixture-a',
   provider: 'provider-a',
   model: 'model-a',
+  dialect: 'sqlite',
 };
 
 const baseline: EvalBaseline = {
@@ -44,6 +45,13 @@ test('an identity mismatch is non-comparable and fails closed', () => {
   ], { ...identity, fingerprint: 'fixture-b' }, baseline);
   expect(decision).toMatchObject({ ok: false, comparable: false });
   expect(decision.messages[0]).toContain('fixture fingerprint');
+
+  const dialectDecision = evaluateRegressionGate(perfect, {
+    ...identity,
+    dialect: 'postgres',
+  }, baseline);
+  expect(dialectDecision).toMatchObject({ ok: true, comparable: false });
+  expect(dialectDecision.messages[0]).toContain('dialect');
 });
 
 test('a changed case inventory cannot inherit old verdicts', () => {
@@ -78,6 +86,10 @@ test('a corrupt or internally inconsistent baseline is rejected', () => {
     ...baseline,
     passed: 1,
   }))).toThrow('baseline.passed does not match baseline.verdicts');
+  expect(() => parseBaseline(JSON.stringify({
+    ...baseline,
+    dialect: 'mongodb',
+  }))).toThrow('baseline.dialect is invalid');
 });
 
 test('an empty case set cannot pass vacuously', () => {

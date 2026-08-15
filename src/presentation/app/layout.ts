@@ -59,22 +59,22 @@ export const computeLayout = (
   sidebarWidth: number = SIDEBAR_WIDTH,
   editorExpanded: boolean = false,
 ): Layout => {
-  const viewportCols = Math.max(24, cols - sidebarWidth - 1 - 4);
+  const viewportCols = Math.max(1, cols - sidebarWidth - 1 - 4);
   // The editor pane has two gears (ADR 0013), both fixed-height so the grid's
   // share of the column only changes on an explicit toggle, never per keystroke:
   // collapsed (default) it is a 3-row echo bar — border (2) + the one-line SQL
   // readout; expanded it is 10 rows — border (2) + ask + divider + feedback (3)
   // leave ~5 visible SQL rows, within which the <textarea> soft-wraps and
   // scrolls (ADR 0010).
-  const editorRows = !queryable ? 0 : editorExpanded ? 10 : 3;
+  const preferredEditorRows = editorExpanded ? 10 : 3;
+  const editorRows = !queryable
+    ? 0
+    : Math.min(preferredEditorRows, Math.max(0, rows - 5));
   // The panel body (below the tab, inside the border) is the base truth; the grid
   // then carves out its own header + divider. Floor keeps the grid at ≥3 rows.
-  const resultsBodyRows = Math.max(
-    3 + GRID_CHROME_ROWS,
-    rows - editorRows - 5,
-  );
-  const gridBodyRows = resultsBodyRows - GRID_CHROME_ROWS;
-  const sidebarRows = Math.max(1, rows - 5);
+  const resultsBodyRows = Math.max(0, rows - editorRows - 5);
+  const gridBodyRows = Math.max(0, resultsBodyRows - GRID_CHROME_ROWS);
+  const sidebarRows = Math.max(0, rows - 5);
   return { viewportCols, editorRows, resultsBodyRows, gridBodyRows, sidebarRows };
 };
 

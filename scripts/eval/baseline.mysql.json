@@ -1,10 +1,11 @@
 {
-  "casesVersion": 3,
-  "fingerprint": "d461f4f8e992541fae4fc541df420c38842acc3d3e86d8007bc13d6d5102931d",
+  "casesVersion": 4,
+  "fingerprint": "3ce6e27d49b5a34cf3a74d7437addd2b3e37be9777da3a1bec24845b8374f624",
   "provider": "alibaba",
   "model": "qwen3.7-plus",
-  "passed": 16,
-  "total": 16,
+  "dialect": "mysql",
+  "passed": 17,
+  "total": 17,
   "verdicts": {
     "filter-equality": "ok",
     "paid-orders": "ok",
@@ -15,6 +16,7 @@
     "join-outer": "ok",
     "having": "ok",
     "subquery-aggregate": "ok",
+    "monthly-orders": "ok",
     "join-sum-max": "ok",
     "join-by-name": "ok",
     "two-keys-one-table": "ok",

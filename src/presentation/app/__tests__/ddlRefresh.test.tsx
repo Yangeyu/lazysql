@@ -41,14 +41,14 @@ test('CREATE and DROP from the editor refresh the object tree', async () => {
 
   // CREATE is DDL but not a danger op → runs straight, then the tree reloads.
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('CREATE TABLE zzz (id INTEGER)');
   h.enter();
   await h.until((f) => f.includes('Tables 2')); // new table appears in the tree
 
   // DROP is a danger op → confirm dialog → y → runs, then the tree reloads.
   h.press(':');
-  await h.until((f) => f.includes('⏎ run'));
+  await h.until((f) => f.includes('⏎ accept/run'));
   await h.type('DROP TABLE zzz');
   h.enter();
   await h.until((f) => f.includes('irreversible')); // confirm dialog

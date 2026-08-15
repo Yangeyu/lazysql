@@ -35,7 +35,9 @@ export class BunSqliteDriver implements SqlDriver {
   async run(
     text: string,
     params: ReadonlyArray<unknown>,
+    signal?: AbortSignal,
   ): Promise<RawResult> {
+    if (signal?.aborted) throw new Error('operation aborted');
     const db = this.requireDb();
     const stmt = db.query(text);
     // Driver edge: domain passes opaque `unknown[]`; sqlite accepts scalar
@@ -48,10 +50,12 @@ export class BunSqliteDriver implements SqlDriver {
       const rows = objs.map((o) => columns.map((c) => o[c] ?? null));
       // declaredTypes: the CREATE TABLE type name per column (null for computed
       // expressions) — exactly the "declared type" fact the dialect types on.
+      if (signal?.aborted) throw new Error('operation aborted');
       return { columns, columnTypes: stmt.declaredTypes, rows };
     }
 
     const res = stmt.run(...bind);
+    if (signal?.aborted) throw new Error('operation aborted');
     return { columns: [], rows: [], affected: res.changes };
   }
 

@@ -12,6 +12,7 @@ import { ConnectionError } from '../../../../domain/errors/errors.ts';
 
 export class MySqlDriver implements SqlDriver {
   private pool: Pool | null = null;
+  private cancelPool: Pool | null = null;
 
   constructor(private readonly config: PoolOptions | string) {}
 
@@ -19,17 +20,22 @@ export class MySqlDriver implements SqlDriver {
     // connectionLimit: 1, not a pool: a pool scatters statements across
     // sessions, so session-scoped state (TEMP tables, SET/@vars, multi-statement
     // BEGIN…COMMIT) would vanish between queries. Single-user UI ⇒ serialised.
-    this.pool =
-      typeof this.config === 'string'
-        ? createPool(this.config)
-        : createPool({ connectionLimit: 1, ...this.config });
+    const options: PoolOptions = typeof this.config === 'string'
+      ? { uri: this.config }
+      : this.config;
+    this.pool = createPool({ ...options, connectionLimit: 1 });
+    // Query cancellation must travel over a different server connection: the
+    // data connection is busy until its statement stops. This pool stays lazy
+    // and opens only when AbortSignal actually fires.
+    this.cancelPool = createPool({ ...options, connectionLimit: 1 });
     const conn = await this.pool.getConnection();
     conn.release();
   }
 
   async disconnect(): Promise<void> {
-    await this.pool?.end();
+    await Promise.all([this.pool?.end(), this.cancelPool?.end()]);
     this.pool = null;
+    this.cancelPool = null;
   }
 
   async ping(): Promise<boolean> {
@@ -46,13 +52,43 @@ export class MySqlDriver implements SqlDriver {
   async run(
     text: string,
     params: ReadonlyArray<unknown>,
+    signal?: AbortSignal,
   ): Promise<RawResult> {
-    const [result, fields] = await this.requirePool().query({
+    if (signal?.aborted) throw new Error('operation aborted');
+    const conn = await this.requirePool().getConnection();
+    let aborted = false;
+    let rejectAbort: ((reason: Error) => void) | null = null;
+    const abortResult = new Promise<never>((_resolve, reject) => {
+      rejectAbort = reject;
+    });
+    const cancel = (): void => {
+      aborted = true;
+      // threadId comes from the driver, not user input. KILL QUERY stops only
+      // the current statement and leaves the session usable once it settles.
+      void this.requireCancelPool()
+        .query(`KILL QUERY ${conn.threadId}`)
+        .catch(() => {});
+      rejectAbort?.(new Error('operation aborted'));
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    const query = conn.query({
       sql: text,
       values: params as unknown[],
       rowsAsArray: true,
     });
-    return toRaw(result, fields);
+    try {
+      if (signal?.aborted) cancel();
+      const [result, fields] = await (signal
+        ? Promise.race([query, abortResult])
+        : query);
+      return toRaw(result, fields);
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      // After abort, do not hand a still-busy connection back to the pool. The
+      // server query's own promise releases it once KILL QUERY has settled.
+      if (aborted) void query.then(() => conn.release(), () => conn.release());
+      else conn.release();
+    }
   }
 
   async transaction<T>(fn: (run: RunFn) => Promise<T>): Promise<T> {
@@ -81,6 +117,11 @@ export class MySqlDriver implements SqlDriver {
   private requirePool(): Pool {
     if (!this.pool) throw new ConnectionError('mysql driver not connected');
     return this.pool;
+  }
+
+  private requireCancelPool(): Pool {
+    if (!this.cancelPool) throw new ConnectionError('mysql driver not connected');
+    return this.cancelPool;
   }
 }
 

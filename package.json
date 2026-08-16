@@ -1,6 +1,6 @@
 {
   "name": "@vascent/lazysql",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "description": "A lazygit-style TUI database manager.",
   "keywords": [
     "tui",

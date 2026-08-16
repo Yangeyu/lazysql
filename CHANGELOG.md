@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.31](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.31) - 2026-08-16
+
+### Bug Fixes
+
+- **repo:** Decouple live LLM eval from releases ([d3650c9](https://github.com/Yangeyu/lazysql/commit/d3650c9a8626bbd28e0a8604590a144bf406b4fe))
+
 ## [0.1.30](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.30) - 2026-08-16
 
 ### Features

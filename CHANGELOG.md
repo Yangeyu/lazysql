@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.32](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.32) - 2026-08-16
+
+### Features
+
+- **tui:** Add safe relational insert workflows ([19975b5](https://github.com/Yangeyu/lazysql/commit/19975b5968e0e4259026f0abd00a46299f8ada07))
+
 ## [0.1.31](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.31) - 2026-08-16
 
 ### Bug Fixes

@@ -18,6 +18,7 @@ import type { SqlGenerator } from '../../application/ports/SqlGenerator.ts';
 import type { Clipboard } from '../../application/ports/Clipboard.ts';
 import type { QueryHistoryStore } from '../../application/ports/QueryHistoryStore.ts';
 import type { Exporter } from '../../application/ports/Exporter.ts';
+import type { IdGenerator } from '../../application/ports/IdGenerator.ts';
 
 /** No-op clipboard for when none is injected (tests / non-interactive). The real
  *  one is supplied by the composition root, mirroring `generator`'s null default. */
@@ -29,6 +30,8 @@ interface Props {
   initial?: ConnectionProfile | null;
   /** NL→SQL generator, or null when no API key is configured. */
   generator?: SqlGenerator | null;
+  /** Program-owned ID generator supplied by the composition root. */
+  idGenerator?: IdGenerator | null;
   /** Where a mouse text selection is copied; the composition root injects the
    *  system clipboard. Defaults to a no-op so tests never touch the real one. */
   clipboard?: Clipboard;
@@ -42,14 +45,22 @@ export const Root = ({
   connectionService,
   initial = null,
   generator = null,
+  idGenerator = null,
   clipboard = NO_CLIPBOARD,
   historyStore = null,
   exporter = null,
 }: Props) => {
   const renderer = useRenderer();
   const store = useMemo<AppStore>(
-    () => createAppStore({ connectionService, generator, initial, historyStore, exporter }),
-    [connectionService, generator, initial, historyStore, exporter],
+    () => createAppStore({
+      connectionService,
+      generator,
+      idGenerator,
+      initial,
+      historyStore,
+      exporter,
+    }),
+    [connectionService, generator, idGenerator, initial, historyStore, exporter],
   );
 
   // Release the active connection when the renderer tears down, so the DB handle

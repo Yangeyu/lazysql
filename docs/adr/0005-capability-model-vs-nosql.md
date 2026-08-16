@@ -23,7 +23,8 @@ Phase 0 设计的端口原封不动地容纳了两种新形态：
 - `Browsable.browse` 的 docstring 早已预言「Mongo via find().skip().limit()」——实现时逐字成立。
 
 git 可证：两个适配器的改动**全部落在 `adapters/datasource/{mongo,redis}/` + `registry.ts`**，
-领域与用例层一行未改。`BrowseTable`/`EditRow`/`ListObjects` 用例对 Mongo/Redis 与对 SQL 完全一致。
+领域与用例层一行未改。`BrowseTable`、`InsertRow`、`UpdateRow`、`DeleteRow`、`ListObjects`
+用例对 Mongo/Redis 与对 SQL 完全一致。
 
 ### 2. 能力分段（ISP）是真的，不是摆设
 

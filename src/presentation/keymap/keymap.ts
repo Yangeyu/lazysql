@@ -28,6 +28,9 @@ export type KeyContext =
   | 'filter'
   | 'treeFilter'
   | 'confirm'
+  | 'rowInsert'
+  | 'referencePicker'
+  | 'referenceSearch'
   | 'connform'
   | 'cell'
   | 'cellEdit'
@@ -40,6 +43,8 @@ export type KeyContext =
 export interface KeyFlags {
   readonly queryable: boolean;
   readonly nlAvailable: boolean;
+  /** The current browse object exposes the complete relational insert contract. */
+  readonly insertAvailable: boolean;
   /** A retained error can be reopened after its automatic dialog was closed. */
   readonly errorAvailable: boolean;
   /** A committed grid filter has a one-level browse/cell return point. */
@@ -52,6 +57,8 @@ export type KeyFlagInput = Pick<
   AppState,
   | 'queryable'
   | 'nlAvailable'
+  | 'insertable'
+  | 'current'
   | 'error'
   | 'surface'
   | 'filterReturnPoint'
@@ -63,6 +70,8 @@ export type KeyFlagInput = Pick<
 export const deriveKeyFlags = (s: KeyFlagInput): KeyFlags => ({
   queryable: s.queryable,
   nlAvailable: s.nlAvailable,
+  insertAvailable:
+    s.insertable && s.surface === 'browse' && s.current?.kind === 'table',
   errorAvailable: s.error !== null,
   filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
   repairAvailable: s.nlAvailable && s.queryFailure !== null,
@@ -88,12 +97,13 @@ export interface ContextInput {
   readonly focus: Focus;
   readonly surface: SurfaceKind;
   readonly mainTab: MainTab;
+  readonly referencePicker?: { readonly phase: 'list' | 'search' } | null;
 }
 
 /**
  * Which context's keys are active, as one linear precedence (highest first): an
- * running cancellable work owns input, then an open cell inspector, input modes,
- * and pane focus — and a browsed object showing its DDL is its own
+ * running cancellable work owns input, then modal selectors/forms, an open cell
+ * inspector, input modes, and pane focus — and a browsed object showing its DDL is its own
  * static context (only the tab toggle + globals apply). Pure: the single
  * definition of "where are we", shared by the dispatcher and the footer/help.
  */
@@ -102,6 +112,11 @@ export const deriveContext = (s: ContextInput): KeyContext => {
   if (s.mode === 'exporting') return 'exporting'; // a running export owns input (esc cancels)
   if (s.mode === 'querying') return 'querying';
   if (s.mode === 'generating') return 'generating';
+  if (s.referencePicker?.phase === 'search') {
+    return 'referenceSearch';
+  }
+  if (s.referencePicker) return 'referencePicker';
+  if (s.mode === 'rowInsert') return 'rowInsert';
   if (s.cellView) return s.cellView.mode === 'edit' ? 'cellEdit' : 'cell';
   if (s.mode === 'connform') return 'connform';
   if (s.mode === 'filter') return 'filter';
@@ -194,7 +209,7 @@ const GLOBAL: readonly KeyBinding[] = [
   { keys: '`', hint: 'conn', desc: 'Switch connection (back to picker)', match: ['`'], run: (s) => s.disconnect() },
   { keys: ':', hint: 'sql', desc: 'Open the SQL query editor', match: [':'], enabled: (f) => f.queryable, primary: true, run: (s) => s.focusPane('editor') },
   { keys: '^O', hint: 'sql pane', desc: 'Expand / collapse the SQL editor (collapsed: a one-line echo of the current SQL)', match: ['^o'], enabled: (f) => f.queryable, run: (s) => s.toggleEditorExpanded() },
-  { keys: '^G', hint: 'ask AI', desc: 'Ask in natural language (opens the SQL editor)', match: ['^g'], enabled: (f) => f.queryable && f.nlAvailable, run: (s) => s.beginNl() },
+  { keys: '^G', hint: 'ask AI', desc: 'Ask in natural language (opens the SQL editor)', match: ['^g'], enabled: (f) => f.queryable && f.nlAvailable, primary: true, run: (s) => s.beginNl() },
   REPAIR_FAILED_QUERY,
   { keys: 'tab', hint: 'pane', desc: 'Toggle focus: tree ↔ results', match: ['tab'], run: (s) => s.cycleFocus() },
   // Direct pane jumps (vim-style). ^H needs the kitty keyboard protocol — legacy
@@ -268,6 +283,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'esc', hint: 'undo filter', footer: 'esc restore filter', desc: 'Restore the view and focused cell from before the latest filter', match: ['escape'], enabled: (f) => f.filterReturnAvailable, primary: true, run: (s) => void s.restoreFilter() },
       // Editing lives in the cell inspector (ADR 0011): ⏎ to inspect, then `e`.
       // No `e` here — a single entry (view → edit) keeps esc a clean pop back.
+      { keys: 'i', hint: 'quick add', desc: 'Quick-add one row without AI', match: ['i'], enabled: (f) => f.insertAvailable, primary: true, run: (s) => s.beginInsert() },
       { keys: 'd', hint: 'del', desc: 'Delete the row under the cursor', match: ['d'], run: (s) => { if (s.surface === 'browse') s.beginDelete(); } },
       { keys: 'X', hint: 'export', desc: 'Export to CSV — the whole browsed table (filtered/sorted), or the query result', match: ['X'], primary: true, run: (s) => s.exportGrid() },
       { keys: 'r', hint: 'refresh', desc: 'Re-fetch the current view — same page/sort/filter, or re-run the query', match: ['r'], run: (s) => void (s.surface === 'browse' ? s.refreshBrowse() : s.refreshQuery()) },
@@ -332,6 +348,38 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the statement and details', match: ['up', 'k'], run: (s) => s.scrollDialog(-1) },
       // Export confirms only: cycle CSV/JSON/SQL. A no-op on other confirms.
       { keys: 'f', hint: 'format', desc: 'Cycle export format (CSV / JSON / SQL)', match: ['f'], primary: true, run: (s) => s.cycleExportFormat() },
+    ],
+  },
+  rowInsert: {
+    title: 'Quick Add',
+    bindings: [
+      { keys: '↑/⇧tab', hint: 'field-', desc: 'Move to the previous field', match: ['up', '⇧tab'], consume: true, run: (s) => s.moveInsertField(-1) },
+      { keys: '↓/tab', hint: 'field+', desc: 'Move to the next field', match: ['down', 'tab'], consume: true, run: (s) => s.moveInsertField(1) },
+      { keys: '^D', hint: 'omit', desc: 'Omit the field from the INSERT', match: ['^d'], consume: true, run: (s) => s.setInsertFieldKind('omit') },
+      { keys: '^N', hint: 'null', desc: 'Insert an explicit NULL for the field', match: ['^n'], consume: true, run: (s) => s.setInsertFieldKind('null') },
+      { keys: '^E', hint: 'empty', desc: 'Insert an explicit empty string for the field', match: ['^e'], consume: true, run: (s) => s.setInsertFieldKind('value') },
+      { keys: '^Space', hint: 'choice', desc: 'Cycle a boolean or enum value', match: ['^space'], consume: true, run: (s) => s.cycleInsertChoice() },
+      { keys: '⏎', hint: 'choose/review', desc: 'Choose a parent row for a reference; otherwise review the exact INSERT', match: ['return'], consume: true, primary: true, run: (s) => void s.activateInsertField() },
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel insert', desc: 'Discard the insert draft', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelInsert() },
+    ],
+  },
+  referencePicker: {
+    title: 'Choose parent row',
+    bindings: [
+      { keys: '↑/↓ k/j', hint: 'row', desc: 'Move between parent rows', match: ['up', 'k'], consume: true, run: (s) => s.moveReferencePicker(-1) },
+      { keys: '↑/↓ k/j', hint: 'row', desc: 'Move between parent rows', match: ['down', 'j'], consume: true, run: (s) => s.moveReferencePicker(1) },
+      { keys: '⏎', hint: 'choose', desc: 'Use this parent row and bind its declared key', match: ['return'], consume: true, primary: true, run: (s) => void s.chooseReference() },
+      { keys: '/', hint: 'search', desc: 'Search parent rows by their display field', match: ['/'], consume: true, primary: true, run: (s) => s.beginReferenceSearch() },
+      { keys: 'n/p', hint: 'page', desc: 'Load the next / previous parent-row page', match: ['n'], run: (s) => s.pageReferencePicker(1) },
+      { keys: 'n/p', hint: 'page', desc: 'Load the next / previous parent-row page', match: ['p'], run: (s) => s.pageReferencePicker(-1) },
+      { keys: 'esc', hint: 'back', footer: 'esc back to fields', desc: 'Return to the insert fields', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelReferencePicker() },
+    ],
+  },
+  referenceSearch: {
+    title: 'Search parent rows',
+    bindings: [
+      { keys: '⏎', hint: 'apply', desc: 'Apply the search and return to the parent rows' },
+      { keys: 'esc', hint: 'cancel', footer: 'esc cancel search', desc: 'Keep the previous search and return to the parent rows', match: ['escape'], consume: true, run: (s) => s.cancelReferencePicker() },
     ],
   },
   connform: {

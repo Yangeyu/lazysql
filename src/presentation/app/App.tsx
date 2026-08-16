@@ -1,7 +1,7 @@
 /**
  * App — composition of the three panes plus the context-aware key map. Input
- * handling dispatches to store actions (a thin stand-in for the Command pattern
- * that arrives in Phase 3); rendering is pure projection of store state.
+ * handling dispatches through the command registry to store actions; rendering
+ * is a pure projection of store state.
  */
 
 import { useEffect, useMemo } from 'react';
@@ -18,6 +18,8 @@ import { ConnectionForm } from '../components/ConnectionForm.tsx';
 import { CellView } from '../components/CellView.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { ActionPalette } from '../components/ActionPalette.tsx';
+import { RowInsertForm } from '../components/RowInsertForm.tsx';
+import { ReferencePicker } from '../components/ReferencePicker.tsx';
 import {
   actionEntries,
   helpGroups,
@@ -82,10 +84,13 @@ export const App = ({ clipboard }: AppProps) => {
   const mode = useApp((s) => s.mode);
   const treeFilter = useApp((s) => s.treeFilter);
   const connForm = useApp((s) => s.connForm);
+  const rowInsert = useApp((s) => s.rowInsert);
+  const referencePicker = useApp((s) => s.referencePicker);
   const pending = useApp((s) => s.pending);
   const loading = useApp((s) => s.loading);
 
   const queryable = useApp((s) => s.queryable);
+  const insertable = useApp((s) => s.insertable);
   const editorExpanded = useApp((s) => s.editorExpanded);
   const errorDismissed = useApp((s) => s.errorDismissed);
   const helpOpen = useApp((s) => s.helpOpen);
@@ -185,14 +190,16 @@ export const App = ({ clipboard }: AppProps) => {
     () => deriveKeyFlags({
       queryable,
       nlAvailable,
+      insertable,
+      current,
       error,
       surface,
       filterReturnPoint,
       queryFailure,
     }),
-    [queryable, nlAvailable, error, surface, filterReturnPoint, queryFailure],
+    [queryable, nlAvailable, insertable, current, error, surface, filterReturnPoint, queryFailure],
   );
-  const context = deriveContext({ cellView, mode, focus, surface, mainTab });
+  const context = deriveContext({ cellView, mode, focus, surface, mainTab, referencePicker });
   const actions = useMemo(
     () => actionPalette ? actionEntries(context, flags, actionPalette.query) : [],
     [actionPalette, context, flags],
@@ -353,6 +360,27 @@ export const App = ({ clipboard }: AppProps) => {
       offset={dialogScroll}
       onScroll={(delta) => store.getState().scrollDialog(delta)}
       onViewport={(max) => store.getState().setDialogViewport(max)}
+    />
+  ) : referencePicker ? (
+    <ReferencePicker
+      picker={referencePicker}
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onQuery={(query) => store.getState().setReferenceQuery(query)}
+      onSearch={() => store.getState().applyReferenceSearch()}
+      onSelect={(index) => store.getState().selectReferencePicker(index)}
+      onChoose={() => store.getState().chooseReference()}
+    />
+  ) : rowInsert ? (
+    <RowInsertForm
+      draft={rowInsert}
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onFieldInput={(index, value) => store.getState().setInsertFieldValue(index, value)}
+      onFieldSelect={(index) => store.getState().selectInsertField(index)}
+      onSubmit={() => store.getState().submitInsert()}
     />
   ) : helpOpen ? (
     <HelpOverlay

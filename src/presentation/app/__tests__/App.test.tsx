@@ -59,13 +59,16 @@ afterAll(async () => {
   rmSync(DB, { force: true });
 });
 
-const renderApp = (clipboard: { write: (t: string) => void } = { write: () => {} }) => {
+const renderApp = (
+  clipboard: { write: (t: string) => void } = { write: () => {} },
+  size: { width: number; height: number } = { width: 120, height: 40 },
+) => {
   const store = createAppStore({ connectionService: service, initial: profile });
   return renderTest(
     <StoreContext.Provider value={store}>
       <App clipboard={clipboard} />
     </StoreContext.Provider>,
-    { width: 120, height: 40 },
+    size,
   );
 };
 
@@ -182,6 +185,39 @@ test('deleting a row removes it after confirmation', async () => {
   await h.until((f) => f.includes('DELETE'));
   h.press('y'); // apply the delete
   await h.until((f) => f.includes('of 24 rows')); // one fewer row
+  h.cleanup();
+});
+
+test('Quick Add preserves its draft through review and commits at narrow width', async () => {
+  const width = 64;
+  const h = await renderApp(undefined, { width, height: 18 });
+  await h.until((f) => f.includes('widget'));
+  h.enter();
+  await h.until((f) => f.includes('label'));
+
+  h.press('i');
+  await h.until((f) => f.includes(' quick add ') && f.includes('[default]'));
+  // Database-owned defaults are skipped; focus starts on the first user value.
+  await h.type('created-from-form');
+  h.tab();
+  await h.flush();
+  h.ctrl('n');
+  h.enter();
+  await h.flush();
+  expect(h.frame()).toContain('INSERT INTO "widget"');
+  expect(h.frame()).toContain('created-fro');
+  expect(h.frame()).toContain('m-form');
+
+  h.press('n');
+  await h.until((f) => f.includes(' quick add ') && f.includes('created-from-form'));
+  h.enter();
+  await h.until((f) => f.includes('INSERT INTO "widget"'));
+  h.press('y');
+  await h.flush();
+  const frame = h.frame();
+  expect(frame).toContain('inserted 1 row');
+
+  expect(frame.split('\n').every((line) => line.length <= width)).toBe(true);
   h.cleanup();
 });
 

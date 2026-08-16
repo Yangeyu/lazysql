@@ -43,11 +43,11 @@ const serviceFor = (profile: ConnectionProfile): ConnectionService => ({
   remove: async () => {},
 });
 
-test('generateFromNl fills the editor and classifies, never executing', async () => {
+test('an AI-generated INSERT fills the editor for review and never executes', async () => {
   const generator: SqlGenerator = {
     generate: async () => ({
-      sql: 'UPDATE users SET active = 0 WHERE id = 5',
-      explanation: 'deactivates user 5',
+      sql: `INSERT INTO users (name) VALUES ('Admin')`,
+      explanation: 'assumes the remaining columns use database defaults',
     }),
   };
   // The dialect ('SQLite') is now derived from the active profile's driver.
@@ -64,16 +64,128 @@ test('generateFromNl fills the editor and classifies, never executing', async ()
   });
   await store.getState().init();
 
-  await store.getState().generateFromNl('deactivate user 5');
+  await store.getState().generateFromNl('add an admin user');
 
   const s = store.getState();
-  expect(s.queryText).toBe('UPDATE users SET active = 0 WHERE id = 5');
-  expect(s.assistantExplanation).toBe('deactivates user 5');
+  expect(s.queryText).toBe(`INSERT INTO users (name) VALUES ('Admin')`);
+  expect(s.assistantExplanation).toBe('assumes the remaining columns use database defaults');
   expect(s.assistantKind).toBe('write'); // flagged destructive
   expect(s.mode).toBe('normal');
   expect(s.result).toBeNull(); // generation does NOT run the query (no result)
   expect(s.surface).toBe('browse'); // …and never flips the grid to a query surface
-  expect(s.nlHistory).toEqual(['deactivate user 5']);
+  expect(s.nlHistory).toEqual(['add an admin user']);
+});
+
+test('Ask AI pauses for a declared parent row, then resumes with the selected key', async () => {
+  const account = { namespace: 'public', name: 'account', kind: 'table' as const };
+  const user = { namespace: 'public', name: 'user', kind: 'table' as const };
+  const relation = {
+    from: account,
+    columns: ['user_id'],
+    to: user,
+    refColumns: ['id'],
+  };
+  const accountColumns = [
+    { name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true, insertBehavior: { kind: 'required' as const } },
+    { name: 'user_id', dataType: 'text', nullable: false, isPrimaryKey: false, insertBehavior: { kind: 'required' as const } },
+  ];
+  const userColumns = [
+    { name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true },
+    { name: 'name', dataType: 'text', nullable: false, isPrimaryKey: false },
+  ];
+  let executed = 0;
+  const source = {
+    id: 'clarify',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([
+      Capability.Query,
+      Capability.SchemaIntrospect,
+      Capability.Browse,
+    ]),
+    execute: async () => {
+      executed += 1;
+      return { shape: 'tabular' as const, columns: [], rows: [], truncated: false };
+    },
+    introspect: async () => ({ objects: [account, user] }),
+    describe: async (ref: typeof account | typeof user) => ({
+      ref,
+      detail: [{
+        kind: 'columns' as const,
+        columns: ref.name === 'user' ? userColumns : accountColumns,
+      }],
+    }),
+    relations: async () => [relation],
+    browse: async () => ({
+      shape: 'tabular' as const,
+      columns: [{ name: 'id' }, { name: 'name' }],
+      rows: [['user-1', 'Ada'], ['user-2', 'Grace']],
+      truncated: false,
+    }),
+    count: async () => 2,
+  } as unknown as DataSource;
+  const profile: ConnectionProfile = {
+    id: 'clarify',
+    name: 'Clarify',
+    driver: 'postgres',
+    options: {},
+  };
+  const seen: SqlDraftInput[] = [];
+  const generator: SqlGenerator = {
+    generate: async (input) => {
+      seen.push(input);
+      return seen.length === 1
+        ? {
+            needInput: [{
+              table: 'public.account',
+              columns: ['user_id'],
+              question: 'Which user should own this account?',
+            }],
+          }
+        : {
+            sql: "INSERT INTO public.account (user_id) VALUES ('user-2')",
+            explanation: 'Uses the selected user.',
+          };
+    },
+  };
+  const store = createAppStore({
+    connectionService: {
+      list: async () => [profile],
+      open: async () => ok(source),
+      save: async () => {},
+      remove: async () => {},
+    },
+    generator,
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({ current: account });
+
+  await store.getState().generateFromNl('create an account');
+  expect(store.getState().referencePicker?.owner).toEqual({
+    kind: 'assistant',
+    question: 'Which user should own this account?',
+  });
+  expect(store.getState().queryText).toBe('');
+  store.getState().selectReferencePicker(1);
+  await store.getState().chooseReference();
+
+  expect(seen).toHaveLength(2);
+  expect(seen[0]?.canRequestInput).toBe(true);
+  expect(seen[1]?.canRequestInput).toBe(false);
+  expect(seen[1]?.task).toMatchObject({
+    kind: 'generate',
+    resolvedInputs: [{
+      table: 'public.account',
+      columns: ['user_id'],
+      values: ['user-2'],
+    }],
+  });
+  expect(store.getState().queryText).toContain('INSERT INTO public.account');
+  expect(store.getState().assistantClarification).toBeNull();
+  expect(store.getState().referencePicker).toBeNull();
+  expect(executed).toBe(0);
 });
 
 test('the NL schema context carries column facts and sends a small database whole', async () => {
@@ -83,8 +195,8 @@ test('the NL schema context carries column facts and sends a small database whol
   // with the facts a model cannot infer: type, key role, nullability, enums.
   const columns = {
     'public.projects': [
-      { name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true },
-      { name: 'status', dataType: 'project_status', nullable: false, isPrimaryKey: false, enumValues: ['in_progress', 'completed'] },
+      { name: 'id', dataType: 'uuid', nullable: false, isPrimaryKey: true, insertBehavior: { kind: 'default', expression: 'gen_random_uuid()' } },
+      { name: 'status', dataType: 'project_status', nullable: false, isPrimaryKey: false, insertBehavior: { kind: 'required' }, enumValues: ['in_progress', 'completed'] },
     ],
     'mastra.threads': [
       { name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true },
@@ -147,15 +259,103 @@ test('the NL schema context carries column facts and sends a small database whol
 
   const projects = input.schema.tables.find((t) => t.name === 'public.projects');
   expect(projects?.columns).toEqual([
-    { name: 'id', type: 'uuid', nullable: false, primaryKey: true },
+    {
+      name: 'id',
+      type: 'uuid',
+      nullable: false,
+      primaryKey: true,
+      insertBehavior: { kind: 'default', expression: 'gen_random_uuid()' },
+    },
     {
       name: 'status',
       type: 'project_status',
       nullable: false,
       primaryKey: false,
+      insertBehavior: { kind: 'required' },
       enumValues: ['in_progress', 'completed'],
     },
   ]);
+});
+
+test('a focused table beyond the global describe cap keeps its columns and parent relation', async () => {
+  const account = { namespace: 'public', name: 'account', kind: 'table' as const };
+  const user = { namespace: 'public', name: 'user', kind: 'table' as const };
+  const filler = Array.from({ length: 205 }, (_, index) => ({
+    namespace: 'mastra',
+    name: `table_${String(index).padStart(3, '0')}`,
+    kind: 'table' as const,
+  }));
+  const columns = [{
+    name: 'id',
+    dataType: 'text',
+    nullable: false,
+    isPrimaryKey: true,
+    insertBehavior: { kind: 'required' as const },
+  }];
+  const relation = {
+    from: account,
+    columns: ['user_id'],
+    to: user,
+    refColumns: ['id'],
+  };
+  let described: readonly string[] = [];
+  const source = {
+    id: 'large',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.Query, Capability.SchemaIntrospect]),
+    execute: async () => ({ shape: 'tabular' as const, columns: [], rows: [], truncated: false }),
+    introspect: async () => ({ objects: [...filler, account, user] }),
+    describe: async (ref: { namespace?: string; name: string; kind: 'table' }) => ({
+      ref,
+      detail: [{ kind: 'columns' as const, columns }],
+    }),
+    describeAll: async (refs: readonly { namespace?: string; name: string }[]) => {
+      described = refs.map((ref) => `${ref.namespace}.${ref.name}`);
+      return new Map(refs.map((ref) => [
+        `${ref.namespace}.${ref.name}`,
+        ref.name === 'account'
+          ? [...columns, { ...columns[0]!, name: 'user_id', isPrimaryKey: false }]
+          : columns,
+      ]));
+    },
+    relations: async () => [relation],
+  } as unknown as DataSource;
+  let seen: SqlDraftInput | null = null;
+  const profile: ConnectionProfile = { id: 'large', name: 'Large', driver: 'postgres', options: {} };
+  const store = createAppStore({
+    connectionService: {
+      list: async () => [profile],
+      open: async () => ok(source),
+      save: async () => {},
+      remove: async () => {},
+    },
+    generator: {
+      generate: async (input) => {
+        seen = input;
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({ current: account });
+
+  await store.getState().generateFromNl('create an account');
+
+  expect(described.slice(0, 2).sort()).toEqual(['public.account', 'public.user']);
+  const input = seen as unknown as SqlDraftInput;
+  expect(input.schema.tables.map((table) => table.name).sort()).toEqual([
+    'public.account',
+    'public.user',
+  ]);
+  expect(input.schema.relations).toEqual([{
+    from: 'public.account',
+    columns: ['user_id'],
+    to: 'public.user',
+    refColumns: ['id'],
+  }]);
 });
 
 test('cancelling while the catalog is still building spends no provider call', async () => {

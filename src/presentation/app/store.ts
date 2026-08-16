@@ -6,7 +6,13 @@
  */
 
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { asQueryable, type DataSource } from '../../domain/datasource/DataSource.ts';
+import {
+  asEditPreviewable,
+  asIntrospectable,
+  asQueryable,
+  asRowEditable,
+  type DataSource,
+} from '../../domain/datasource/DataSource.ts';
 import type {
   ObjectKind,
   ObjectRef,
@@ -43,8 +49,19 @@ import {
 import { listObjects } from '../../application/usecases/ListObjects.ts';
 import type { ExportFormat } from '../../domain/export/RowFormatter.ts';
 import type { Exporter } from '../../application/ports/Exporter.ts';
+import type { IdGenerator } from '../../application/ports/IdGenerator.ts';
 import { createExportSlice } from './slices/export.ts';
-import type { SqlGenerator } from '../../application/ports/SqlGenerator.ts';
+import { createRowInsertSlice, type RowInsertDraft } from './slices/rowInsert.ts';
+import { createReferencePickerSlice } from './slices/referencePicker.ts';
+import type {
+  ReferenceChoice,
+  ReferencePickerOwner,
+  ReferencePickerState,
+} from './referencePicker.ts';
+import type {
+  ReferenceInputNeed,
+  SqlGenerator,
+} from '../../application/ports/SqlGenerator.ts';
 import type { StatementKind } from '../../domain/query/classify.ts';
 import type { QueryHistoryStore } from '../../application/ports/QueryHistoryStore.ts';
 import type { CompletionCandidate, SchemaCatalog } from '../completion/sqlCompleter.ts';
@@ -58,6 +75,19 @@ export { HISTORY_LIMIT } from './slices/editor.ts';
 /** The three persistent panes the cursor can occupy (lazygit-style). */
 export type Focus = 'sidebar' | 'editor' | 'grid';
 export type Status = 'connecting' | 'ready' | 'error';
+
+export interface ResolvedAssistantInput {
+  readonly table: string;
+  readonly columns: readonly string[];
+  readonly values: readonly (string | number | boolean | null)[];
+}
+
+export interface AssistantClarification {
+  readonly prompt: string;
+  readonly needs: readonly ReferenceInputNeed[];
+  readonly index: number;
+  readonly resolvedInputs: readonly ResolvedAssistantInput[];
+}
 // Cell editing is no longer a top-level mode — it lives in the cell inspector
 // overlay (`CellInspect.mode`), so it isn't listed here (ADR 0011).
 // Long-running modes capture input so `esc` can cancel them. `nl` is the native
@@ -71,6 +101,7 @@ export type Mode =
   | 'treeFilter'
   | 'confirm'
   | 'connform'
+  | 'rowInsert'
   | 'exporting'
   | 'querying'
   | 'nl'
@@ -132,6 +163,8 @@ export interface AppStoreDeps {
   /** The only way the store reaches connections — never a driver/repo directly. */
   connectionService: ConnectionService;
   generator?: SqlGenerator | null;
+  /** Creates program-owned IDs from adapter-declared field constraints. */
+  idGenerator?: IdGenerator | null;
   /** Profile to connect to on init (e.g. a CLI arg); also shown as a root. */
   initial?: ConnectionProfile | null;
   /** Durable SQL editor history, per connection; null disables persistence. */
@@ -184,6 +217,9 @@ export interface Pending {
   /** An adjustable option shown in the dialog (e.g. export format), or absent. */
   readonly choice?: PendingChoice;
   readonly run: () => Promise<void>;
+  /** Optional return path when cancelling a staged action with an editable
+   *  draft behind it. Ordinary confirms omit it and return to normal mode. */
+  readonly cancel?: () => void;
 }
 
 /** The full-cell inspector overlay: one self-contained slice. It is either
@@ -260,6 +296,10 @@ export interface AppState {
   activeId: string | null;
   /** New-connection form draft, or null when not editing one. */
   connForm: ConnForm | null;
+  /** Relational row-insert draft, or null outside the insert overlay. */
+  rowInsert: RowInsertDraft | null;
+  /** Shared parent-record selector, opened by Quick Add or Ask AI. */
+  referencePicker: ReferencePickerState | null;
   objects: ObjectRef[];
   // ── sidebar tree ──
   /** Whether the connection root is expanded (shows its categories). */
@@ -328,6 +368,9 @@ export interface AppState {
   loading: boolean;
   /** Whether this source speaks SQL (Query capability) — gates the `:` editor. */
   queryable: boolean;
+  /** Whether the active source can describe, preview, and execute a relational
+   *  row insert. This is a capability intersection, never a driver check. */
+  insertable: boolean;
   /** Whether the `?` help overlay is showing. */
   helpOpen: boolean;
   /** First visible body line of the help overlay (0 = top). */
@@ -374,6 +417,7 @@ export interface AppState {
   nlHistory: string[];
   assistantExplanation: string | null;
   assistantKind: StatementKind | null;
+  assistantClarification: AssistantClarification | null;
 
   init: () => Promise<void>;
   toggleHelp: () => void;
@@ -523,6 +567,28 @@ export interface AppState {
   /** Stage the cell edit typed in the native input as a pending confirm. */
   submitEdit: (value: string) => void;
   beginDelete: () => void;
+  beginInsert: () => void;
+  cancelInsert: () => void;
+  moveInsertField: (delta: number) => void;
+  selectInsertField: (index: number) => void;
+  setInsertFieldValue: (index: number, value: string) => void;
+  setInsertFieldKind: (kind: 'omit' | 'null' | 'value') => void;
+  cycleInsertChoice: () => void;
+  /** Enter on a user field reviews the draft; on a declared FK it opens the
+   * parent-record selector instead of accepting a raw identifier. */
+  activateInsertField: () => Promise<void>;
+  applyInsertReference: (fieldIndex: number, choice: ReferenceChoice) => void;
+  openReferencePicker: (owner: ReferencePickerOwner, relation: Relation) => Promise<void>;
+  moveReferencePicker: (delta: number) => void;
+  selectReferencePicker: (index: number) => void;
+  pageReferencePicker: (delta: number) => void;
+  beginReferenceSearch: () => void;
+  setReferenceQuery: (query: string) => void;
+  applyReferenceSearch: () => void;
+  cancelReferencePicker: () => void;
+  chooseReference: () => Promise<void>;
+  applyAssistantReference: (choice: ReferenceChoice) => Promise<void>;
+  submitInsert: () => void;
   /** Export the current grid view to a CSV file: the in-memory result for a
    *  query surface, or the whole (filtered/sorted) table when browsing. */
   exportGrid: () => void;
@@ -579,7 +645,14 @@ export type AppStore = StoreApi<AppState>;
 
 export const createAppStore = (deps: AppStoreDeps): AppStore =>
   createStore<AppState>((set, get) => {
-    const { connectionService, generator = null, initial = null, historyStore = null, exporter = null } = deps;
+    const {
+      connectionService,
+      generator = null,
+      idGenerator = null,
+      initial = null,
+      historyStore = null,
+      exporter = null,
+    } = deps;
     // The live connection, swapped in/out by attach()/disconnect(). The store
     // owns it but reaches it only through the segregated capability guards
     // (asQueryable/asIntrospectable), never as a concrete driver. (docs/adr/0002)
@@ -677,6 +750,14 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       objectsUnder,
     });
 
+    const rowInsert = createRowInsertSlice({
+      set,
+      get,
+      source: () => active,
+      idGenerator,
+    });
+    const referencePicker = createReferencePickerSlice({ set, get, source: () => active });
+
     /** Load the active connection's objects and seat the cursor on the first. */
     const loadSchema = async (): Promise<void> => {
       if (!active) return;
@@ -710,11 +791,17 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       if (active && active !== next) void active.disconnect();
       active = next;
       const canQuery = asQueryable(next) !== null;
+      const canInsert =
+        canQuery &&
+        asIntrospectable(next) !== null &&
+        asRowEditable(next) !== null &&
+        asEditPreviewable(next) !== null;
       set({
         activeId: id,
         status: 'connecting',
         error: null,
         queryable: canQuery,
+        insertable: canInsert,
         nlAvailable: generator !== null && canQuery,
         mode: 'normal',
         notice: null,
@@ -740,11 +827,14 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         structureError: null,
         structureScroll: 0,
         cellView: null,
+        rowInsert: null,
+        referencePicker: null,
         queryText: '',
         editorCaret: 0,
         assistantError: null,
         assistantExplanation: null,
         assistantKind: null,
+        assistantClarification: null,
         queryFailure: null,
         queryElapsedMs: null,
         queryActivity: null,
@@ -778,6 +868,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       profiles: [],
       activeId: null,
       connForm: null,
+      rowInsert: null,
+      referencePicker: null,
       objects: [],
       rootExpanded: true,
       expandedCats: new Set<ObjectKind>(),
@@ -812,6 +904,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       pending: null,
       loading: false,
       queryable: false,
+      insertable: false,
       helpOpen: false,
       helpScroll: 0,
       helpMaxScroll: 0,
@@ -837,6 +930,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       nlHistory: [],
       assistantExplanation: null,
       assistantKind: null,
+      assistantClarification: null,
 
       init: async () => {
         const saved = await connectionService.list();
@@ -903,6 +997,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       ...tree,
       ...browse.actions,
       ...editor.actions,
+      ...rowInsert,
+      ...referencePicker,
 
       refresh: async () => {
         set({ profiles: await connectionService.list() });
@@ -937,6 +1033,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           activeId: null,
           status: 'ready',
           queryable: false,
+          insertable: false,
           nlAvailable: false,
           nlHistory: [],
           queryText: '',
@@ -944,6 +1041,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           assistantError: null,
           assistantExplanation: null,
           assistantKind: null,
+          assistantClarification: null,
           queryFailure: null,
           queryElapsedMs: null,
           queryActivity: null,
@@ -962,6 +1060,8 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           statement: null,
           filterReturnPoint: null,
           cellView: null,
+          rowInsert: null,
+          referencePicker: null,
           rootExpanded: true,
           treeIndex: 0,
           treeFilter: '',
@@ -1058,8 +1158,10 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       },
 
       cancelPending: () => {
+        const { pending } = get();
         xport.dropTarget(); // if it was an export confirm, drop its target too
         set({ mode: 'normal', pending: null });
+        pending?.cancel?.();
       },
     };
   });

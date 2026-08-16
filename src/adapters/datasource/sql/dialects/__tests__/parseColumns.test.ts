@@ -12,6 +12,8 @@ import { PostgresDialect } from '../PostgresDialect.ts';
 import { MySqlDialect } from '../MySqlDialect.ts';
 import { SqliteDialect } from '../SqliteDialect.ts';
 
+const OPAQUE_ID_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+
 test('Postgres marks jsonb columns canonical — json is verbatim JSON', () => {
   const raw = {
     columns: ['column_name', 'data_type', 'is_nullable', 'is_pk'],
@@ -123,4 +125,105 @@ test('SQLite marks declared BOOLEAN/bool columns — INTEGER is a number', () =>
   expect(cols.find((c) => c.name === 'active')?.valueKind).toBe('boolean');
   expect(cols.find((c) => c.name === 'legacy')?.valueKind).toBe('boolean');
   expect(cols.find((c) => c.name === 'qty')?.valueKind).toBeUndefined();
+});
+
+test('dialects declare program ID formats from primary-key field constraints', () => {
+  const pg = new PostgresDialect().parseColumns({
+    columns: [
+      'column_name', 'data_type', 'character_maximum_length', 'is_nullable', 'is_pk',
+    ],
+    rows: [
+      ['uuid_id', 'uuid', null, 'NO', true],
+      ['text_id', 'character varying', 20, 'NO', true],
+    ],
+  });
+  expect(pg.map((column) => column.idGeneration)).toEqual([
+    { kind: 'uuid' },
+    {
+      kind: 'randomText',
+      length: 20,
+      alphabet: OPAQUE_ID_ALPHABET,
+    },
+  ]);
+
+  const mysql = new MySqlDialect().parseColumns({
+    columns: [
+      'column_name', 'data_type', 'column_type', 'character_maximum_length',
+      'is_nullable', 'column_key',
+    ],
+    rows: [['id', 'varchar', 'varchar(64)', 64, 'NO', 'PRI']],
+  });
+  expect(mysql[0]?.idGeneration).toEqual({
+    kind: 'randomText',
+    length: 32,
+    alphabet: OPAQUE_ID_ALPHABET,
+  });
+
+  const sqlite = new SqliteDialect().parseColumns({
+    columns: ['name', 'type', 'notnull', 'pk'],
+    rows: [['id', 'CHAR(24)', 1, 1]],
+  });
+  expect(sqlite[0]?.idGeneration).toEqual({
+    kind: 'randomText',
+    length: 24,
+    alphabet: OPAQUE_ID_ALPHABET,
+  });
+});
+
+test('dialects declare what omission means instead of making the UI guess', () => {
+  const pg = new PostgresDialect().parseColumns({
+    columns: [
+      'column_name', 'data_type', 'is_nullable', 'column_default', 'is_identity',
+      'identity_generation', 'is_generated', 'generation_expression', 'is_pk',
+    ],
+    rows: [
+      ['id', 'integer', 'NO', "nextval('items_id_seq'::regclass)", 'NO', null, 'NEVER', null, true],
+      ['name', 'text', 'NO', null, 'NO', null, 'NEVER', null, false],
+      ['slug', 'text', 'YES', null, 'NO', null, 'ALWAYS', 'lower(name)', false],
+    ],
+  });
+  expect(pg.map((c) => c.insertBehavior)).toEqual([
+    { kind: 'default', expression: "nextval('items_id_seq'::regclass)" },
+    { kind: 'required' },
+    { kind: 'generated', expression: 'lower(name)' },
+  ]);
+
+  const mysql = new MySqlDialect().parseColumns({
+    columns: [
+      'column_name', 'data_type', 'column_type', 'is_nullable', 'column_key',
+      'column_default', 'extra', 'generation_expression',
+    ],
+    rows: [
+      ['id', 'int', 'int', 'NO', 'PRI', null, 'auto_increment', ''],
+      ['name', 'varchar', 'varchar(255)', 'NO', '', null, '', ''],
+      ['slug', 'varchar', 'varchar(255)', 'YES', '', null, 'STORED GENERATED', 'lower(`name`)'],
+    ],
+  });
+  expect(mysql.map((c) => c.insertBehavior)).toEqual([
+    { kind: 'default', expression: 'AUTO_INCREMENT' },
+    { kind: 'required' },
+    { kind: 'generated', expression: 'lower(`name`)' },
+  ]);
+
+  const sqlite = new SqliteDialect().parseColumns({
+    columns: ['name', 'type', 'notnull', 'pk', 'dflt_value', 'hidden', 'without_rowid'],
+    rows: [
+      ['id', 'INTEGER', 1, 1, null, 0, 0],
+      ['name', 'TEXT', 1, 0, null, 0, 0],
+      ['created_at', 'TEXT', 1, 0, 'CURRENT_TIMESTAMP', 0, 0],
+      ['slug', 'TEXT', 0, 0, null, 2, 0],
+    ],
+  });
+  expect(sqlite.map((c) => c.insertBehavior)).toEqual([
+    { kind: 'default', expression: 'rowid' },
+    { kind: 'required' },
+    { kind: 'default', expression: 'CURRENT_TIMESTAMP' },
+    { kind: 'generated' },
+  ]);
+
+  const withoutRowid = new SqliteDialect().parseColumns({
+    columns: ['name', 'type', 'notnull', 'pk', 'dflt_value', 'hidden', 'without_rowid'],
+    rows: [['id', 'INTEGER', 1, 1, null, 0, 1]],
+  });
+  expect(withoutRowid[0]?.insertBehavior).toEqual({ kind: 'required' });
 });

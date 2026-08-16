@@ -32,8 +32,11 @@ export const buildInsert = (
   row: RowPatch,
   quote: Quote,
   ph: Placeholder,
+  emptyRowSyntax: 'DEFAULT VALUES' | '() VALUES ()',
 ): Dml => {
-  if (row.length === 0) throw new Error('cannot INSERT an empty row');
+  if (row.length === 0) {
+    return { text: `INSERT INTO ${qualified} ${emptyRowSyntax}`, params: [] };
+  }
   const params: unknown[] = [];
   const cols = row.map((f) => quote(f.column));
   const vals = row.map((f) => {

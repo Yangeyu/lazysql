@@ -29,7 +29,7 @@
 | 运行时 | **Bun**（开发&分发）/ 兼容 Node 22 | `bun build --compile` 出单二进制；保持运行时无关 |
 | 数据源驱动 | `bun:sqlite` · **postgres.js（PG）** · `mysql2` · `mongodb` · **Bun 内置 `RedisClient`** | 每引擎一薄驱动，藏在适配器后；PG 用 postgres.js 而非 Bun.SQL——后者不暴露结果列类型元数据（缘由见 `PgDriver.ts` 头注） |
 | TUI | **OpenTUI (React)** | 原生 cell-diff 渲染器，任意终端零闪烁。初版为 Ink，其短板兑现后按 `adr/0003` 预设的撤退路径切换，影响止于 `presentation/` |
-| 状态 | **Zustand** + 特性 slice | 轻量、可测、与 React 渲染解耦（export / connForm 已成独立 slice） |
+| 状态 | **Zustand** + 特性 slice | 轻量、可测、与 React 渲染解耦（export / connForm / rowInsert 各自独立） |
 | LLM | **`SqlGenerator` 端口 + provider 适配器** | 端口即 provider 抽象；默认 **Qwen（百炼）**，可切 Claude / 任意 OpenAI 兼容 provider（见 `adr/0004`） |
 | SQL 补全 | **自研 tokenizer 引擎**（`presentation/completion`，纯函数）+ `SqlVocabulary` 能力 | 半成品 SQL 上比 AST 解析器稳；共享语法与当前 Dialect 词汇组合，presentation 不识别具体驱动 |
 | 行编辑 DML 生成 | **自研参数化 builder**（`adapters/…/sql/dml.ts`） | 绑定参数防注入；确认框回显同一 builder 的 value-inlined 预览（原计划 Kysely，未引入） |
@@ -48,8 +48,8 @@
 │  presentation/ (TUI)   OpenTUI 组件 · keymap · store/slices    │  ← 可替换为 Web/GUI
 ├─────────────────────────────────────────────────────────────┤
 │  application/ (用例)    ConnectDataSource · BrowseTable ·       │
-│                        RunQuery · EditRow · GenerateSql         │
-│                        (依赖 ports，不依赖具体实现)              │
+│                        RunQuery · Insert/Update/DeleteRow ·     │
+│                        GenerateSql（依赖 ports，不依赖具体实现） │
 ├─────────────────────────────────────────────────────────────┤
 │  domain/ (内核)         DataSource 端口 · 能力接口 · ResultSet   │  ← 纯，无任何 IO
 │                        Schema/Table/Column · Connection 实体     │
@@ -95,10 +95,15 @@ interface BulkIntrospectable {   // 一次往返描述多个对象（**速度**�
   describeAll(refs, signal?): Promise<ReadonlyMap<string, readonly ColumnDef[]>>
 }
 interface RowEditable {          // 行/文档级 CRUD（参数化、带主键定位）
-  insert(t: ObjectRef, row: Record): Promise<EditResult>
-  update(t: ObjectRef, key: RowKey, patch: Record): Promise<EditResult>
+  insert(t: ObjectRef, row: RowPatch): Promise<EditResult>
+  update(t: ObjectRef, key: RowKey, patch: RowPatch): Promise<EditResult>
   delete(t: ObjectRef, key: RowKey): Promise<EditResult>
 }
+type InsertBehavior =            // INSERT 省略列时的数据库事实
+  | { kind: 'required' }
+  | { kind: 'nullable' }
+  | { kind: 'default'; expression?: string }
+  | { kind: 'generated'; expression?: string }
 interface Transactional {        // begin/commit/rollback
   transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>
 }
@@ -106,7 +111,8 @@ interface Transactional {        // begin/commit/rollback
 
 > 随功能演进又按同一模式长出了 `Browsable`（分页读窗口，`BrowseSpec`
 > 携带主键 `stableKey` 保证窗口顺序确定）、`BrowsePreviewable` / `EditPreviewable`（把将要执行的
-> 读/写渲染为可回显语句，display-only）、`DdlScriptable`（DROP 草稿 + CASCADE 升级）、
+> 读/insert/update/delete 渲染为可回显语句，display-only；预览与执行复用同一个 Dialect builder）、
+> `DdlScriptable`（DROP 草稿 + CASCADE 升级）、
 > `SqlDumpable`（导出 INSERT dump）、`RelationIntrospectable`（整库一次往返读**已声明**的外键；
 > 无此能力者一律按「无边可走」降级）与 `WriteErrorExplainable`（把被拒绝的行写入分类为结构化
 > 事实，如外键 "still referenced"，UI 据此措辞；不认识则回落原始报错）。`Streamable` 仍是未来
@@ -165,7 +171,7 @@ SqlDataSource ──持有──▶ Dialect (接口)
 ```ts
 // application/ports/SqlGenerator.ts
 type SqlDraftTask =
-  | { kind: 'generate'; prompt: string; focus?: string }
+  | { kind: 'generate'; prompt: string; focus?: string; resolvedInputs?: ResolvedInput[] }
   | { kind: 'repair'; statement: string; databaseError: string }
 
 interface SqlGenerator {
@@ -174,7 +180,8 @@ interface SqlGenerator {
     schema: SchemaContext       // 表 → ColumnFact[]（名/类型/主键/可空/枚举值）+ 未送出的表名单
     dialect: string             // 方言标签，如 "PostgreSQL"
     canRequestTables?: boolean  // 调用方能否兑现「我还需要某张表」
-  }, signal?: AbortSignal): Promise<GeneratedSql | TableRequest>
+    canRequestInput?: boolean   // 调用方能否让用户选择声明外键的父记录
+  }, signal?: AbortSignal): Promise<GeneratedSql | TableRequest | InputRequest>
 }
 ```
 
@@ -187,11 +194,15 @@ interface SqlGenerator {
 列预算仍是上限。只发送两端都在上下文中的**已声明外键**，既参与选表，也作为可复制的 join 事实进入
 prompt；没有声明不等于禁止连接。早期评测未量出外键文本的平均分收益，因此不据此声称提分，边界见 adr/0016。
 
-返回值是联合而非单一形状：模型可以答「这个请求需要一张你没给我的表」并点名。用例
+返回值是联合而非单一形状：模型可以答「这个请求需要一张你没给我的表」并点名，也可针对缺少唯一父记录的
+声明外键返回 `InputRequest`。后者由 presentation 的共享父记录选择器兑现，再把精确键值作为数据而非提示词
+附回 `resolvedInputs`；仍走同一个 `SqlGenerator` 端口和 provider adapter，不引入第二套生成器。
+表请求由用例
 （`GenerateSql`）兑现一次——从已在内存的 catalog 取列，必要时才 `describe` 一次——然后**关掉追问**
-重发。上限一轮：TUI 里第二次往返已可感知，第三次就是卡住。
+重发。回填是 `SchemaFragment`（列 + 两端都可见的已声明外键），不是丢失关系的裸表。
 
-catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在构建未完成时会 join 进行中的构建，
+catalog 是**惰性构建、且被生成路径等待**的：全局列加载上限之前先放当前表及其 2 跳外键邻居；如果 catalog
+早于当前表建成，生成前再定向补齐。`generateFromNl` 在构建未完成时会 join 进行中的构建，
 而不是拿空 schema 去问模型——后者在大库上曾是常态而非边缘情况（实测 168 表库构建耗时 10.4s，
 批量化后 0.4s）。等待期间按 `esc` 取消则一次 provider 请求都不发。
 
@@ -200,8 +211,9 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
 ```
 用户输入自然语言，或编辑 SQL 草稿
    │
-   ▼ ① 收集相关 schema（按表名/关键词裁剪，控制 token）
+   ▼ ① 收集相关 schema（含 required/default/generated 插入事实；按相关性裁剪）
    ▼ ② SqlGenerator.generate(signal) —— 仅生成路径；手写 SQL 不经过 LLM
+   ├─ 外键父记录不唯一 → 共享选择器 → resolvedInputs → 再生成一次
    ▼ ③ 按首关键字分类；dangerKind 标记无 WHERE 的 UPDATE/DELETE、DROP、TRUNCATE
    ▼ ④ 【强制】LLM 产物只填入编辑器，等待用户审阅并按 Enter
    ▼ ⑤ dangerKind 命中 → y/n 确认；其余语句执行
@@ -213,6 +225,10 @@ catalog 是**惰性构建、且被生成路径等待**的：`generateFromNl` 在
   （DeepSeek / Moonshot / 本地 Ollama）—— 新增只动 `adapters/llm/`，见 `adr/0004`。
 - **只读优先**：system prompt 要求除非请求明确修改数据，否则生成读语句。所有 LLM 产物都先落编辑器；
   当前额外 y/n 保护的范围以 `dangerKind` 为准，不虚构尚未实现的 EXPLAIN/dry-run。
+- **AI 插入主路径**：自然语言 INSERT 仍生成完整 SQL 草稿，不新增第二个 provider/生成器端口。
+  `ColumnFact.insertBehavior` 来自 adapter 声明，模型提供 required 列、默认省略 default/generated 列；缺少
+  可唯一确定的声明外键时返回 `InputRequest`，禁止 placeholder/任意 `LIMIT 1`，用户选择后才继续生成；
+  无 provider Key 时入口隐藏且不影响 Quick Add、测试、构建或发布（ADR 0021）。
 - **修复闭环（`^F`）**：`queryFailure` 是 `{ statement, databaseError }` 的原子状态，和 provider/
   配置反馈 `assistantError` 分离。用户按 `^F` 才把这两个字段发给 provider；不附加 `nlHistory`，
   改写结果只替换编辑器草稿。每次按键只发起一次修复（若上下文裁剪遗漏表，可走一次有上限的
@@ -265,7 +281,7 @@ LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链�
 - 左：连接/库/Schema/表的树（Sidebar）。
 - 右上：可展开/收起的 QueryEditor；右下：共享 DataGrid / DDL 结果表面。
 - 底：状态栏 + 命令栏。
-- 叠加层：连接配置、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
+- 叠加层：连接配置、Quick Add、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
 
 ### 6.2 键位表：描述 + 行为的唯一真相（详见 ADR 0007）
 
@@ -285,7 +301,7 @@ footer、帮助、真实行为永不漂移。`deriveContext(state)` 是「在哪
 `App` 的输入处理器退为一行 `useKeyboard(k => dispatchKey(store.getState(), k, { quit }))`。
 `actionEntries` 也从当前上下文 + 全局 binding 派生 F1 列表；palette 只保存查询和选择索引，不复制命令。
 
-文本输入用 OpenTUI **原生 widget**（过滤 / 单元格编辑 / NL ask 用 `<input>`，SQL 编辑器用多行
+文本输入用 OpenTUI **原生 widget**（过滤 / Quick Add / NL ask 用 `<input>`，单元格与 SQL 编辑器用多行
 `<textarea>`，详见 ADR 0008/0010）：widget 自己持有文本 + 光标（光标是终端的，不跳），编辑经事件报告、
 `onSubmit` 提交。store 只留**已提交值**（SQL 编辑器为 widget→store 的文本 + 光标镜像，ADR 0010；
 编辑器面板默认收起为一行回显条，`^O`/`:` 展开，ADR 0013）。聚焦的 widget 自吃文本键与 `⏎`，NL input 额外自管
@@ -307,6 +323,14 @@ focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input）�
 ```
 
 原生输入 widget 自持编辑态并用事件镜像必要状态；连接表单是唯一仍由 dispatcher 路由字符的上下文。
+AI 生成的 INSERT 经 `^G → SqlGenerator → SQL editor` 主路径供用户审阅，绝不自动执行；声明外键缺少父记录
+时先经过共享 `referencePicker` slice。离线 Quick Add 的 `rowInsert` slice 按来源持有字段：database 默认省略，
+program 通过 `IdGenerator` 按 adapter 从字段类型/长度投影出的 `idGeneration` 约束为 required 单列 PK 生成一次；
+随机文本约束显式携带长度与允许字符集，生成器不内置业务 ID 格式，
+reference 只接受选择器的 bound value，user 才接收业务文本；无法声明安全 ID 格式时阻断 Quick Add，绝不退回
+裸 ID 输入。输入判别联合为 `omit | null | value(text) | bound(value)`。错误定位到字段。
+`i` 只在 table 且具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 时出现；取消/失败
+保留草稿，成功后才刷新 browse。详见 ADR 0021。
 异步 DB/LLM 操作通过判别后的 mode 与 activity 状态驱动 UI，**用 `AbortController` 贯穿取消**；
 controller 与请求 epoch 由发起操作的 presentation slice 持有，跨层只传 `AbortSignal`，取消或被新请求
 取代的迟到结果不得写回。查询期间保留旧网格，状态条展示运行种类、实时耗时和 `esc cancel query`。
@@ -334,14 +358,14 @@ src/
       DataSource.ts            # 基础端口 + 全部能力接口 + asXxx guards
       capabilities.ts          # Capability 枚举 + CapabilitySet
       ResultSet.ts             # 统一结果模型（tabular/document/keyvalue）
-      schema.ts                # ObjectRef/ColumnDef/DetailSection 领域模型
+      schema.ts / insert.ts    # schema 事实 + 纯插入值来源判定
       edit.ts                  # RowKey/RowPatch/EditResult
     connection/                # ConnectionProfile 值对象
     query/                     # Query/Page/Sort/Filter/BrowseSpec · classify（危险语句分类）
     export/                    # RowFormatter：CSV/JSON/SQL 行格式化（纯函数）
     errors/                    # 领域错误类型 + Result 边界助手（toDataSourceError/attempt）
   application/
-    usecases/                  # 一文件一用例：BrowseTable · RunQuery · EditRow · ListObjects ·
+    usecases/                  # 一文件一用例：BrowseTable · RunQuery · Insert/Update/DeleteRow · ListObjects ·
                                # OpenConnection · ConnectDataSource · GenerateSql ·
                                # ExportResult/ExportTable/ExportTablesCombined ·
                                # browsePages/streamExport（导出的分页与流式驱动）
@@ -371,7 +395,7 @@ src/
     clipboard/SystemClipboard.ts
   presentation/
     app/                       # App/Root 装配 · store.ts（组合根+连接生命周期）· layout
-      slices/                  # 特性切片：browse · editor · tree · export · connForm（互不导入，见架构闸门 4）
+      slices/                  # 特性切片：browse · editor · tree · export · connForm · rowInsert · referencePicker（互不导入）
     keymap/                    # 键位注册表：描述+行为唯一真相（ADR 0007）
     components/                # Sidebar · DataGrid · QueryEditor · CellView · HelpOverlay · …
     completion/                # 自研 tokenizer 补全引擎（纯函数）
@@ -413,13 +437,15 @@ src/
 | domain / application | 纯单元测试（无 IO） | 快、稳、覆盖核心逻辑 |
 | adapters | SQLite 文件库 + `docker-compose.test.yml` 管理 PG/MySQL/Mongo/Redis 真实库 | 普通 `bun test` 在服务不可达时自动跳过；严格入口读取 JUnit 并拒绝任何 skip |
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
-| TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
+| TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 行为测试 | 覆盖键位→状态→真实 SQLite→帧；窄宽度必须断言无溢出 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
 | **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——同一版本化用例在 SQLite/PostgreSQL/MySQL 跑真实 store → catalog → provider → database 链路；gold 可按方言声明。读语句比较执行结果；写语句在目标真实事务中验证影响行数与业务后置条件后回滚。baseline 按方言分文件，身份含 dialect + provider/model + 有序 schema/全量夹具 SHA-256；不可比较时要求当前 100% 通过。`eval:full` 由拥有 provider Key 的开发者显式运行，不进入 CI/发布。详见 ADR 0017/0018/0020 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
 > 本地开发门禁是 `bun run typecheck && bun test`；发布证据还必须包含
 > `bun run test:contracts:live` 的四库零 skip。真实 provider 评测使用用户/开发者自己的 Key，永不阻断发布。见 ADR 0018/0020。
+> 自动门禁之外，涉及 TUI 的版本还要在真实 PTY 中验收常用与窄宽度的布局、焦点、裁切和关键交互；
+> 测试全绿不能单独替代终端产品验收。
 
 ---
 
@@ -436,10 +462,10 @@ src/
   - ✅ 连接管理：`ConnectionRepository`/`SecretStore`/`DataSourceFactory` 三个出站端口；`YamlConnectionRepository`(`connections.yml`，无密码，可手编) + `FileSecretStore`(`secrets.json`，`chmod 600`)。`OpenConnection` 用例解析密钥并合并进 options 后连接。**in-TUI 连接选择器**(`Root` 组件管理 选择器↔浏览 阶段机) + 会话内切换(``` ` ``` 键经 `ShellContext`)；组合根无 arg 进选择器、带名称/文件直连、首次运行写起始配置。
   - ✅ `KeychainSecretStore`：`SecretStore` 的第二实现(macOS `security` CLI，零 native 依赖)，`LAZYSQL_SECRETS=keychain` 开启。**新增引擎/密钥后端只动 `adapters/`，端口之上零改动**——三度兑现 OCP/DIP。
   - ✅ in-TUI 新建/编辑/测试连接表单；Linux/Windows Keychain 后端仍未实现，默认文件密钥库跨平台可用。
-- **Phase 2 · 数据编辑** ✅：启用 `RowEditable`/`Transactional` 能力。参数化 DML（`dml.ts`，**拒绝无 WHERE 的写**）；每次写入跑在真事务里，`affected≠1 → 回滚`（防误改多行）；TUI 在 cell inspector 内用 `e` 编辑单元格、网格用 `d` 删除行，均经**二次确认**展示精确语句后执行。三引擎适配器测试覆盖写入与回滚守卫。Insert 已在适配器层（无 UI 表单，留作后续）。
+- **Phase 2 · 数据编辑** ✅：启用 `RowEditable`/`Transactional` 能力。参数化 DML（`dml.ts`，**拒绝无 WHERE 的 update/delete**）；每次写入跑在真事务里，`affected≠1 → 回滚`（防误改多行）；TUI 在 cell inspector 内用 `e` 编辑、网格用 `d` 删除，`i` 提供无需 AI 的 Quick Add。三者均经二次确认展示精确语句。Quick Add 按 database/program/reference/user 四种值来源处理字段；程序按字段约束生成单列主 ID、声明外键选父记录，草稿显式区分 omit / NULL / 空字符串 / bound value；三引擎共享契约覆盖列事实与普通/全默认插入（ADR 0021）。
 - **Phase 3 · 查询编辑器** ✅：第二个主视图(`view: browse | query`)。经 `Queryable` 执行自由 SQL、复用 `DataGrid` 渲染结果、按连接持久化历史(`^P/^N`)。**schema 感知补全**——纯 tokenizer 引擎按前置关键字给表/列/共享关键字，并经 `SqlVocabulary` 合入当前方言；候选有类型、可选择/点击。执行进入可取消的查询生命周期，PG/MySQL 真正中止服务端语句，迟到结果没有写回权（ADR 0019）。
 - **Phase 4 · Schema 管理** ✅：对象内省、列/关系/定义视图、Data/DDL tab、方言正确的 DROP 草稿及依赖 CASCADE 二次确认。
-- **Phase 5 · NL→SQL (LLM)** ✅：`SqlGenerator` 出站端口（**端口即 provider 抽象**）。`GenerateSql` 用例：生成→`classify`(read/write/ddl)→`Result`；**绝不执行**。TUI `^G` 进入 NL 提示，生成中 `esc` 经 `AbortSignal` 取消且保留既有 SQL；生成的 SQL **填入编辑器供审查**，破坏性语句红色 ⚠ 警告，用户自行回车运行。store 级测试验证"填入而不执行"及"取消/迟到响应不写回"。
+- **Phase 5 · NL→SQL (LLM)** ✅：`SqlGenerator` 出站端口（**端口即 provider 抽象**）。`GenerateSql` 用例：生成或返回结构化表/输入请求；拿到 SQL 后才 `classify`(read/write/ddl)→`Result`，**绝不执行**。TUI `^G` 是自然语言查询与 INSERT 的主入口；schema context 携带 required/default/generated 与声明外键事实。缺少父记录时共用可搜索/分页选择器，精确键值回传后再生成；生成中 `esc` 经 `AbortSignal` 取消且保留既有 SQL；结果填入编辑器供审查，用户自行回车运行。
   - **多 provider（ADR-0004）** ✅：`createSqlGenerator` 工厂按 env 选 provider。默认 **Qwen（百炼）**——`OpenAiCompatibleSqlGenerator`（一个适配器服务一类 OpenAI 兼容 provider，forced function-calling 出 `{sql, explanation}`，原生 `fetch`，`DASHSCOPE_API_KEY` + `qwen3.7-plus`）；可切 **Claude**（官方 `@anthropic-ai/sdk` strict tool use，`ANTHROPIC_API_KEY` + `claude-opus-4-8`）。`LAZYSQL_LLM_PROVIDER` 显式指定、否则按密钥自动探测；`LAZYSQL_LLM_MODEL`/`LAZYSQL_LLM_BASE_URL` 覆盖。**新增 provider 只动 `adapters/llm/`**——四度兑现 OCP/DIP，且证明端口对两种异构 SDK/线格式都成立。
 - **Phase 6 · NoSQL** ✅：**MongoDB（文档）+ Redis（键值）适配器——能力模型的试金石（adr/0005）**。
   两源均声明 `SchemaIntrospect`+`Browse`+`RowEdit`，刻意**省略 `Query`（非 SQL）与 `Transaction`（无回滚）**；

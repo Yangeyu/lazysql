@@ -224,9 +224,13 @@ export class SqlDataSource
     return inlineParams(this.dialect.browseQuery(ref, spec));
   }
 
-  /** The exact statements `update()`/`delete()` run, value-inlined for the y/n
+  /** The exact statements `insert()`/`update()`/`delete()` run, value-inlined for the y/n
    *  confirm — same dialect builders as the write itself, so the approved text
    *  and the executed SQL cannot drift. */
+  previewInsert(ref: ObjectRef, row: RowPatch): string {
+    return inlineParams(this.dialect.insertQuery(ref, row));
+  }
+
   previewUpdate(ref: ObjectRef, key: RowKey, patch: RowPatch): string {
     return inlineParams(this.dialect.updateQuery(ref, key, patch));
   }

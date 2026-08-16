@@ -17,6 +17,13 @@ export interface ColumnFact {
   readonly type: string;
   readonly nullable: boolean;
   readonly primaryKey: boolean;
+  /** What happens when an INSERT omits the column. Present when the source can
+   * declare it; providers use this instead of guessing from PK/nullability. */
+  readonly insertBehavior?:
+    | { readonly kind: 'required' }
+    | { readonly kind: 'nullable' }
+    | { readonly kind: 'default'; readonly expression?: string }
+    | { readonly kind: 'generated'; readonly expression?: string };
   /** Allowed values for an enum-typed column, in declared order — the model
    *  cannot guess these (they are often domain words, in any language). */
   readonly enumValues?: readonly string[];
@@ -39,22 +46,25 @@ export interface SchemaRelation {
   readonly refColumns: readonly string[];
 }
 
-export interface SchemaContext {
-  readonly tables: ReadonlyArray<{
-    /** Schema-qualified when a namespace is known (e.g. "sales.orders"), bare
-     *  for schemaless sources — so a generator can emit a runnable, qualified
-     *  reference instead of guessing the namespace. */
-    readonly name: string;
-    readonly columns: readonly ColumnFact[];
-  }>;
-  /**
-   * Declared foreign keys among `tables` — only edges with BOTH ends present,
-   * since one pointing at a table the model cannot see names a join it cannot
-   * write. Absent when the source cannot report keys or declares none, which is
-   * ordinary: plenty of production schemas declare none. A generator must treat
-   * the list as evidence, never as the set of legal joins.
-   */
+export interface SchemaTable {
+  /** Schema-qualified when a namespace is known (e.g. "sales.orders"), bare
+   *  for schemaless sources — so a generator can emit a runnable, qualified
+   *  reference instead of guessing the namespace. */
+  readonly name: string;
+  readonly columns: readonly ColumnFact[];
+}
+
+/** A resolved piece of schema. Follow-up lookup returns relations with columns;
+ * otherwise a table recovered after the first model call would still lose the
+ * foreign keys that made recovering it useful. */
+export interface SchemaFragment {
+  readonly tables: readonly SchemaTable[];
+  /** Declared foreign keys whose two endpoints are included in `tables`.
+   * Absent when the source cannot report them or declares none. */
   readonly relations?: readonly SchemaRelation[];
+}
+
+export interface SchemaContext extends SchemaFragment {
   /**
    * What did not fit the caller's context budget. Reported rather than silently
    * dropped, so the model can say a request needs something it was never shown
@@ -81,6 +91,14 @@ export type SqlDraftTask =
       /** The table the user is viewing, qualified when a namespace is known.
        *  A relevance hint only; the request may name another table. */
       readonly focus?: string;
+      /** Parent keys the user explicitly selected after a prior clarification.
+       * Values are data, not prompt text; providers must copy them into the SQL
+       * for the named child columns and must not reinterpret the selection. */
+      readonly resolvedInputs?: readonly {
+        readonly table: string;
+        readonly columns: readonly string[];
+        readonly values: readonly (string | number | boolean | null)[];
+      }[];
     }
   | {
       readonly kind: 'repair';
@@ -105,6 +123,9 @@ export interface SqlDraftInput {
    * turn a mediocre answer into no answer at all.
    */
   readonly canRequestTables?: boolean;
+  /** Whether the caller can present a parent-record selector. Offered only for
+   * generation; repair must always return a statement or an error. */
+  readonly canRequestInput?: boolean;
 }
 
 export interface GeneratedSql {
@@ -126,14 +147,29 @@ export interface TableRequest {
   readonly needTables: readonly string[];
 }
 
-export type SqlDraftOutcome = GeneratedSql | TableRequest;
+/** One or more declared FK values that cannot be chosen from schema alone. */
+export interface ReferenceInputNeed {
+  readonly table: string;
+  readonly columns: readonly string[];
+  readonly question: string;
+}
+
+export interface InputRequest {
+  readonly needInput: readonly ReferenceInputNeed[];
+}
+
+export type SqlDraftOutcome = GeneratedSql | TableRequest | InputRequest;
 
 export const isTableRequest = (o: SqlDraftOutcome): o is TableRequest =>
   'needTables' in o;
 
+export const isInputRequest = (o: SqlDraftOutcome): o is InputRequest =>
+  'needInput' in o;
+
 export interface SqlGenerator {
   /** Generate one reviewed SQL draft, or — when the input allows it — ask for
-   *  tables it was not shown. `signal` cancels the provider request;
-   *  implementations must not turn cancellation into a successful result. */
+   *  tables it was not shown or a declared parent row. `signal` cancels the
+   *  provider request; implementations must not turn cancellation into a
+   *  successful result. */
   generate(input: SqlDraftInput, signal?: AbortSignal): Promise<SqlDraftOutcome>;
 }

@@ -15,13 +15,13 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 ## ✨ Features
 
 - 🔌 **Multiple data sources**: PostgreSQL · MySQL/MariaDB · SQLite · MongoDB · Redis
-- 📊 **Browse / edit**: pagination · column sort · column filter · row-level edit and delete (parameterized, run inside a real transaction, auto-rollback when `affected≠1`)
+- 📊 **Browse / edit**: pagination · column sort · column filter · offline **Quick Add** with database/program/reference/user-owned fields (constraint-driven ID generation + parent-row picker) · row-level edit and delete (parameterized, run inside a real transaction, auto-rollback when `affected≠1`)
 - ⌨️ **SQL editor**: **multi-line editing** · cancellable execution with live elapsed time · per-connection persistent history (`^P/^N`) · **schema + dialect-aware completion** with typed keyword/table/column/schema candidates (Tab/Shift+Tab to select, Enter or click to accept) · collapses to a **one-line echo bar** (`^O`) so the grid keeps the screen
 - 📤 **Data export**: to **CSV · JSON · SQL** — the current grid view, a whole table, an entire schema/category, or a multi-select of tables (`v` to mark); streamed to disk at constant memory, cancellable (`esc`), with a live row count. CSV writes one file per table; JSON and SQL each combine into a single file. JSON-typed columns (`jsonb`, `json`, …) are embedded as native JSON, not escaped strings
 - 🧬 **Schema introspection**: tables / views / indexes / sequences / triggers / stored procedures / Postgres enums; inspect an object's columns (enum columns show their allowed values, foreign-key columns show what they point at) and DDL definition
 - 🛡️ **Destructive-operation guard**: a `WHERE`-less `UPDATE/DELETE`, `DROP`, or `TRUNCATE` always pops a **centered confirmation dialog** echoing the full SQL to be run; when a Postgres `DROP` fails due to dependents, it offers a `CASCADE` retry and **names the objects that would be dropped along with it**
 - 🌳 **Object tree**: filter objects by name with `/` or `f` (live-narrows as you type) · auto-refreshes after a successful DDL (`CREATE/DROP/ALTER/…`)
-- 🤖 **NL→SQL**: press `^G`, type natural language, and the LLM generates SQL **placed into the editor for review** (never auto-executed); `↑/↓` recalls submitted prompts from the active connection's in-memory session, `esc` or clicking a pane/SQL editing area exits the prompt, `esc` cancels an in-flight request, and destructive statements are flagged with a red ⚠ — and after a run fails, `^F` sends the statement + the database's error back to the model and lands the rewrite in the editor for review
+- 🤖 **NL→SQL**: press `^G`, describe a query or INSERT, and the LLM generates SQL **placed into the editor for review** (never auto-executed); if a declared foreign key needs a specific parent, choose it in the searchable picker instead of accepting a placeholder; `↑/↓` recalls submitted prompts, `esc` cancels, and `^F` repairs a failed statement for review
 - 🗂️ **Connection management**: multi-connection config · create / edit / test connections in-TUI · passwords stored separately from config (optional OS Keychain) · **SSH tunnel** to databases behind a bastion (key/agent auth, `~/.ssh/config` aliases work)
 - 🔎 **Action search**: `F1` searches and runs the actions available in the current context; the palette, footer, help and shortcuts all derive from the same capability-gated keymap
 - 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell inspector (long text wraps by display width, no CJK truncation)
@@ -152,6 +152,7 @@ Failures (a refused write, a lost connection, a failed export…) pop an error d
 | `s` | Cycle sort (asc → desc → none) |
 | `/` | Filter by column substring |
 | `esc` | Undo the latest applied filter — restore its previous page, sort and focused cell |
+| `i` | Quick-add one row without AI (available on relational tables with safe preview/write capabilities) |
 | `d` | Delete row (`⏎` inspect, then `e` edits the cell) |
 | `X` | Export the view — a browsed table to CSV / JSON / SQL (filtered & sorted), a query result to CSV / JSON |
 | `r` | Refresh the view — re-fetch the browsed window (same page / sort / filter), or re-run the query (reads only) |
@@ -159,6 +160,32 @@ Failures (a refused write, a lost connection, a failed export…) pop an error d
 | `D` | Toggle Data / DDL tab |
 
 The Data/DDL tabs are clickable. Clicking a column header selects it and cycles the active browse sort through ascending, descending and none; dragging cell text still uses native terminal selection.
+
+**Quick Add (manual fallback)**
+
+For ordinary natural-language inserts, press `^G` and describe the change; the generated SQL is placed in the editor and never auto-executed. Quick Add is the deterministic fallback for no-Key/offline use and small, exact single-row changes.
+
+| Key | Action |
+|----|------|
+| `tab` / `⇧tab` · `↓` / `↑` | Move to the next / previous field |
+| `^D` | Omit the field from the `INSERT` |
+| `^N` | Insert an explicit `NULL` |
+| `^E` | Insert an explicit empty string |
+| `^Space` | Cycle a declared boolean or enum choice |
+| `⏎` | Choose a parent row for a reference field; otherwise validate and review the exact `INSERT` |
+| `esc` | Discard the insert draft |
+
+Database default/generated fields are omitted and skipped. A required single-column primary ID is generated once by the program from the adapter-declared field constraint (UUID or bounded opaque text today); the text constraint carries both its length and allowed alphabet, rather than hiding one hard-coded ID format inside the generator. The ID is never shown as a user input and stays stable through review cancellation and database failures. If no safe format can be declared, Quick Add stops instead of falling back to a raw ID field. Declared foreign keys open the parent-row picker and are never generated. User-owned business fields remain ordinary inputs, and validation jumps to the exact field. It is currently enabled for SQL tables; MongoDB/Redis remain gated until their typed-value input contract can preserve BSON/Redis value kinds safely.
+
+**Parent-row picker (Quick Add or Ask AI clarification)**
+
+| Key | Action |
+|----|------|
+| `↑` / `↓` · `k` / `j` | Move between parent rows |
+| `/` | Search by the displayed human-readable field |
+| `n` / `p` | Next / previous page |
+| `⏎` | Bind the selected row's declared key |
+| `esc` | Return without choosing (or cancel search first) |
 
 **DDL / structure tab**
 
@@ -266,6 +293,8 @@ The provider is isolated behind the `SqlGenerator` port; **without an API key, `
 **What the model is told.** Each table is sent as `name(column type PK/NOT NULL ['enum','values'], …)` — declared types, key roles, nullability and enum values all come from the same introspection that fills the DDL tab, so the model doesn't have to guess that `status` accepts `'in_progress'` rather than `'active'`.
 
 **Which tables are sent.** Any table **you name in the question** is always sent — matched on whole identifier tokens, so `orders` finds `orders` without `order` dragging in `order_items`. Beyond that, with a table open lazysql starts from it and follows **declared foreign keys** two hops out, then adds the rest of that table's own schema; everything else is reported by name and count instead ("*151 further table(s) exist … say so instead of guessing*"). On a real database sharing a server with a framework's own schema, that is 17 tables instead of 168 for better answers. Sources that can't report foreign keys (or databases that declare none) are unaffected: nothing is dropped, and a column budget trims only if the whole schema won't fit. With no table open, everything within that budget is sent.
+
+**When an INSERT depends on another row.** lazysql never asks the model to invent a foreign-key placeholder or pick an arbitrary `LIMIT 1` row. The generator can pause with a structured input request; you choose the parent by a readable label, lazysql returns the exact declared key to the same generator, and only the resulting SQL is placed in the editor. No SQL is executed by this clarification flow.
 
 **When the guess is wrong.** Tables that weren't sent are still listed *by name*, and the model can ask for any of them instead of answering from a table that merely looks similar — lazysql fills in that table's columns and asks once more. Exactly once, and only when something was held back, so an ordinary question is still a single round trip.
 

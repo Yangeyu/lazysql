@@ -131,6 +131,10 @@ test('edit previews echo the dialect statement with values quoted', () => {
   // The quote-escaping is the point: the old hand-built preview rendered a
   // value containing a quote as broken SQL.
   expect(
+    preview.previewInsert(ref, [{ column: 'label', value: "it's" }]),
+  ).toBe(`INSERT INTO "widget" ("label") VALUES ('it''s')`);
+  expect(preview.previewInsert(ref, [])).toBe('INSERT INTO "widget" DEFAULT VALUES');
+  expect(
     preview.previewUpdate(ref, [{ column: 'id', value: 7 }], [{ column: 'label', value: "it's" }]),
   ).toBe(`UPDATE "widget" SET "label" = 'it''s' WHERE "id" = 7`);
   expect(preview.previewDelete(ref, [{ column: 'id', value: 7 }])).toBe(

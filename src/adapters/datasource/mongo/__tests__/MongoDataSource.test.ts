@@ -23,7 +23,8 @@ import {
 } from '../../../../domain/datasource/DataSource.ts';
 import { Capability } from '../../../../domain/datasource/capabilities.ts';
 import { browseTable } from '../../../../application/usecases/BrowseTable.ts';
-import { updateRow, deleteRow } from '../../../../application/usecases/EditRow.ts';
+import { updateRow } from '../../../../application/usecases/UpdateRow.ts';
+import { deleteRow } from '../../../../application/usecases/DeleteRow.ts';
 import { unwrap } from '../../../../shared/Result.ts';
 import { firstPage } from '../../../../domain/query/Query.ts';
 import type { ObjectRef } from '../../../../domain/datasource/schema.ts';

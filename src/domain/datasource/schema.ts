@@ -40,12 +40,41 @@ export const objectRefKey = (ref: ObjectRef): string =>
  *  `ColumnDef.jsonKind`. */
 export type JsonKind = 'canonical' | 'verbatim';
 
+/** What a SQL engine does when an INSERT omits this column. Adapters declare
+ * the fact; consumers must not infer generated/default behaviour from a primary
+ * key name or data type. `generated` also means ordinary INSERT values are not
+ * accepted for the column. */
+export type InsertBehavior =
+  | { readonly kind: 'required' }
+  | { readonly kind: 'nullable' }
+  | { readonly kind: 'default'; readonly expression?: string }
+  | { readonly kind: 'generated'; readonly expression?: string };
+
+/** A source-declared format the program can use for an application-owned ID.
+ * This describes the value constraint only; `insertValueSources` still decides
+ * ownership from the whole table's PK, defaults, and declared relations. */
+export type IdGenerationConstraint =
+  | { readonly kind: 'uuid' }
+  | {
+      readonly kind: 'randomText';
+      readonly length: number;
+      readonly alphabet: string;
+    };
+
 export interface ColumnDef {
   readonly name: string;
   /** Source-declared type, verbatim (e.g. "INTEGER", "varchar(255)"). */
   readonly dataType: string;
   readonly nullable: boolean;
   readonly isPrimaryKey: boolean;
+  /** INSERT omission semantics when the source can declare them. Schemaless
+   * sources may omit the field; `insertBehaviorOf` then gives the conservative
+   * nullable/required fallback. */
+  readonly insertBehavior?: InsertBehavior;
+  /** How to create a value accepted by this field when it is the table's
+   * application-owned ID. Absent means the adapter cannot safely declare a
+   * format; consumers must fail closed rather than ask for a raw ID. */
+  readonly idGeneration?: IdGenerationConstraint;
   /** Allowed values when the column's type is an enum, in declared order —
    *  present only for enum-typed columns (Postgres enum resolved via its type,
    *  MySQL `ENUM(...)`). Absent otherwise, so the structure view can show what
@@ -68,6 +97,12 @@ export interface ColumnDef {
    *  editor needs; consumers fall back on the value they are editing. */
   readonly valueKind?: 'boolean';
 }
+
+/** The conservative INSERT behaviour for sources that do not declare one.
+ * Nullability is the only portable fact available in that case. */
+export const insertBehaviorOf = (column: ColumnDef): InsertBehavior =>
+  column.insertBehavior ??
+  (column.nullable ? { kind: 'nullable' } : { kind: 'required' });
 
 /**
  * One facet of an object's structure, rendered as its own section. An object is

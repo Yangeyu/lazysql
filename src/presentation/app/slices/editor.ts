@@ -7,7 +7,7 @@
  */
 
 import type { StoreApi } from 'zustand/vanilla';
-import type { AppState } from '../store.ts';
+import type { AppState, ResolvedAssistantInput } from '../store.ts';
 import {
   asBulkIntrospectable,
   asDdlScriptable,
@@ -16,7 +16,12 @@ import {
   asSqlVocabulary,
   type DataSource,
 } from '../../../domain/datasource/DataSource.ts';
-import { columnsOf, objectRefKey, sectionsFor } from '../../../domain/datasource/schema.ts';
+import {
+  columnsOf,
+  insertBehaviorOf,
+  objectRefKey,
+  sectionsFor,
+} from '../../../domain/datasource/schema.ts';
 import type { ColumnDef, ObjectRef, Relation } from '../../../domain/datasource/schema.ts';
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
 import { fromError } from '../appError.ts';
@@ -28,8 +33,14 @@ import type {
   ColumnFact,
   SqlGenerator,
   SchemaContext,
+  SchemaFragment,
   SchemaRelation,
 } from '../../../application/ports/SqlGenerator.ts';
+import { isInputRequest } from '../../../application/ports/SqlGenerator.ts';
+import {
+  relationForInputNeed,
+  type ReferenceChoice,
+} from '../referencePicker.ts';
 import type { QueryHistoryStore } from '../../../application/ports/QueryHistoryStore.ts';
 import { complete } from '../../completion/sqlCompleter.ts';
 import type { CompletionCandidate, SchemaCatalog } from '../../completion/sqlCompleter.ts';
@@ -50,13 +61,17 @@ const CATALOG_DESCRIBE_LIMIT = 200;
 /** The facts about a column that change the SQL a model writes — the rest of
  *  `ColumnDef` (jsonKind, valueKind) steers editors, not generation. */
 const toFacts = (cols: readonly ColumnDef[]): ColumnFact[] =>
-  cols.map((c) => ({
-    name: c.name,
-    type: c.dataType,
-    nullable: c.nullable,
-    primaryKey: c.isPrimaryKey,
-    ...(c.enumValues && c.enumValues.length > 0 ? { enumValues: c.enumValues } : {}),
-  }));
+  cols.map((c) => {
+    const insertBehavior = insertBehaviorOf(c);
+    return {
+      name: c.name,
+      type: c.dataType,
+      nullable: c.nullable,
+      primaryKey: c.isPrimaryKey,
+      insertBehavior,
+      ...(c.enumValues && c.enumValues.length > 0 ? { enumValues: c.enumValues } : {}),
+    };
+  });
 
 /**
  * How many columns the NL→SQL schema context may carry. This is a CONTEXT
@@ -351,6 +366,7 @@ export type EditorActions = Pick<
   | 'beginNl'
   | 'cancelAssistant'
   | 'generateFromNl'
+  | 'applyAssistantReference'
   | 'repairFailedQuery'
 >;
 
@@ -367,6 +383,41 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   let generationAbort: AbortController | null = null;
   let queryAbort: AbortController | null = null;
   let queryEpoch = 0;
+
+  /** Describe a bounded object set, keeping the bulk fast path and filling any
+   * holes through the ordinary introspection capability. */
+  const describeObjects = async (
+    active: DataSource,
+    objects: readonly ObjectRef[],
+    seed: Readonly<Record<string, readonly ColumnDef[]>> = {},
+  ): Promise<Record<string, readonly ColumnDef[]>> => {
+    const introspectable = asIntrospectable(active);
+    const columnsByTable: Record<string, readonly ColumnDef[]> = { ...seed };
+    if (!introspectable || objects.length === 0) return columnsByTable;
+    const record = (ref: ObjectRef, columns: readonly ColumnDef[]): void => {
+      columnsByTable[objectRefKey(ref)] = columns;
+      columnsByTable[ref.name] ??= columns;
+    };
+    const bulk = asBulkIntrospectable(active);
+    const batched = bulk ? await bulk.describeAll(objects) : null;
+    const missing = batched
+      ? objects.filter((ref) => {
+          const columns = batched.get(objectRefKey(ref));
+          if (columns) record(ref, columns);
+          return columns === undefined;
+        })
+      : objects;
+    await Promise.all(
+      missing.map(async (ref) => {
+        try {
+          record(ref, columnsOf(await introspectable.describe(ref)));
+        } catch {
+          /* skip an object this role cannot describe */
+        }
+      }),
+    );
+    return columnsByTable;
+  };
 
   interface QueryRequest {
     readonly controller: AbortController;
@@ -536,56 +587,21 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const snapshot = await introspectable.introspect();
       // Completion only wants column-bearing objects (tables/views), not the
       // index/trigger/… kinds that have no columns.
-      const relations = snapshot.objects.filter((o) =>
+      const objects = snapshot.objects.filter((o) =>
         sectionsFor(o.kind).includes('columns'),
       );
-      const qualify = (o: ObjectRef): string =>
-        o.namespace ? `${o.namespace}.${o.name}` : o.name;
 
       const schemas = [
         ...new Set(
-          relations.map((o) => o.namespace).filter((s): s is string => !!s),
+          objects.map((o) => o.namespace).filter((s): s is string => !!s),
         ),
       ];
-      const tables = [...new Set(relations.map((o) => o.name))];
+      const tables = [...new Set(objects.map((o) => o.name))];
       const tablesBySchema: Record<string, string[]> = {};
-      for (const o of relations) {
+      for (const o of objects) {
         if (o.namespace) (tablesBySchema[o.namespace] ??= []).push(o.name);
       }
 
-      const columnsByTable: Record<string, readonly ColumnDef[]> = {};
-      const record = (o: ObjectRef, cols: readonly ColumnDef[]): void => {
-        columnsByTable[qualify(o)] = cols; // de-collided key
-        columnsByTable[o.name] ??= cols; // bare fallback (first schema wins)
-      };
-      const wanted = relations.slice(0, CATALOG_DESCRIBE_LIMIT);
-
-      // One round trip when the source can batch; the per-object loop otherwise.
-      // Not a micro-optimisation: on a 168-table Postgres schema the loop took
-      // 10.4s, during which completion is empty and Ask AI would have generated
-      // against no schema at all.
-      const bulk = asBulkIntrospectable(active);
-      const batched = bulk ? await bulk.describeAll(wanted) : null;
-      const missing = batched
-        ? wanted.filter((o) => {
-            const cols = batched.get(qualify(o));
-            if (cols) record(o, cols);
-            return cols === undefined;
-          })
-        : wanted;
-
-      // Whatever the batch didn't cover (unsupported dialect, failed query, an
-      // object it silently skipped) still gets described one by one, so a slow
-      // catalog is the worst case and an incomplete one never is.
-      await Promise.all(
-        missing.map(async (o) => {
-          try {
-            record(o, columnsOf(await introspectable.describe(o)));
-          } catch {
-            /* skip a table we cannot describe */
-          }
-        }),
-      );
       // Edges are a bonus, never a precondition: a source without the capability
       // (or whose catalog the connected role cannot read) still gets a catalog,
       // and the context selection falls back to its layout-agnostic ordering.
@@ -593,6 +609,21 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const foreignKeys = relationSource
         ? await relationSource.relations().catch(() => [])
         : [];
+      const focus = get().current;
+      const focusKey = focus ? objectRefKey(focus) : null;
+      const related = focusKey
+        ? reachableFrom(foreignKeys, focusKey, RELATION_HOPS)
+        : new Set<string>();
+      const wanted = objects
+        .map((ref, index) => ({
+          ref,
+          index,
+          rank: objectRefKey(ref) === focusKey ? 0 : related.has(objectRefKey(ref)) ? 1 : 2,
+        }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .slice(0, CATALOG_DESCRIBE_LIMIT)
+        .map(({ ref }) => ref);
+      const columnsByTable = await describeObjects(active, wanted);
 
       set({
         catalog: {
@@ -609,6 +640,31 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     }
   };
 
+  /** A catalog may have been built before the user opened the current table.
+   * Hydrate that focus and its relation neighbourhood before constructing the
+   * model context, so the global describe cap cannot erase the table in view. */
+  const ensureFocusCatalog = (focus?: ObjectRef | null): Promise<void> | null => {
+    const cat = get().catalog;
+    const active = source();
+    if (!cat || !active || !focus) return null;
+    const keys = reachableFrom(cat.relations, objectRefKey(focus), RELATION_HOPS);
+    const refsByKey = new Map<string, ObjectRef>([[objectRefKey(focus), focus]]);
+    for (const relation of cat.relations) {
+      refsByKey.set(objectRefKey(relation.from), relation.from);
+      refsByKey.set(objectRefKey(relation.to), relation.to);
+    }
+    const missing = [...keys]
+      .filter((key) => (cat.columnsByTable[key]?.length ?? 0) === 0)
+      .flatMap((key) => {
+        const ref = refsByKey.get(key);
+        return ref ? [ref] : [];
+      });
+    if (missing.length === 0) return null;
+    return describeObjects(active, missing, cat.columnsByTable).then((columnsByTable) => {
+      if (get().catalog === cat) set({ catalog: { ...cat, columnsByTable } });
+    });
+  };
+
   /**
    * Serve the generator's follow-up: turn the names it asked for into schema
    * entries. Resolution is from the catalog, which already holds every table's
@@ -621,49 +677,71 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
    */
   const resolveTables = async (
     names: readonly string[],
-  ): Promise<SchemaContext['tables']> => {
+  ): Promise<SchemaFragment> => {
     const cat = get().catalog;
-    if (!cat) return [];
+    if (!cat) return { tables: [] };
     const active = source();
-    const introspectable = active ? asIntrospectable(active) : null;
 
     // The model may write the name quoted, qualified, or bare; compare on the
     // bare characters so `"vendor"."invoices"` and `invoices` both land.
     const plain = (s: string): string => s.replace(/["`\s]/g, '').toLowerCase();
-    const keyOf = (raw: string): string | null => {
+    const namespaced = new Set(Object.values(cat.tablesBySchema).flat());
+    const catalogRefs: ObjectRef[] = [
+      ...Object.entries(cat.tablesBySchema).flatMap(([namespace, tableNames]) =>
+        tableNames.map((name): ObjectRef => ({ namespace, name, kind: 'table' })),
+      ),
+      ...cat.tables
+        .filter((name) => !namespaced.has(name))
+        .map((name): ObjectRef => ({ name, kind: 'table' })),
+    ];
+    const refOf = (raw: string): ObjectRef | null => {
       const wanted = plain(raw);
-      for (const [ns, names_] of Object.entries(cat.tablesBySchema)) {
-        for (const n of names_) {
-          if (plain(`${ns}.${n}`) === wanted || plain(n) === wanted) {
-            return `${ns}.${n}`;
-          }
-        }
-      }
-      return cat.tables.find((t) => plain(t) === wanted) ?? null;
+      const qualified = catalogRefs.filter((ref) => plain(objectRefKey(ref)) === wanted);
+      if (qualified.length === 1) return qualified[0] ?? null;
+      const bare = catalogRefs.filter((ref) => plain(ref.name) === wanted);
+      return bare.length === 1 ? bare[0] ?? null : null;
     };
 
-    const out: { name: string; columns: readonly ColumnFact[] }[] = [];
+    const requested = new Map<string, ObjectRef>();
     for (const raw of names) {
-      const key = keyOf(raw);
-      if (key === null) continue;
-      const cached = cat.columnsByTable[key];
-      if (cached && cached.length > 0) {
-        out.push({ name: key, columns: toFacts(cached) });
-        continue;
-      }
-      if (!introspectable) continue;
-      const dot = key.indexOf('.');
-      const ref: ObjectRef =
-        dot > 0
-          ? { namespace: key.slice(0, dot), name: key.slice(dot + 1), kind: 'table' }
-          : { name: key, kind: 'table' };
-      try {
-        out.push({ name: key, columns: toFacts(columnsOf(await introspectable.describe(ref))) });
-      } catch {
-        /* a table we cannot describe is simply not offered */
+      const ref = refOf(raw);
+      if (ref) requested.set(objectRefKey(ref), ref);
+    }
+    const resolved = new Map(requested);
+    for (const relation of cat.relations) {
+      const from = objectRefKey(relation.from);
+      const to = objectRefKey(relation.to);
+      if (requested.has(from) || requested.has(to)) {
+        resolved.set(from, relation.from);
+        resolved.set(to, relation.to);
       }
     }
-    return out;
+    const refs = [...resolved.values()];
+    const columnsByTable = active
+      ? await describeObjects(
+          active,
+          refs.filter((ref) => (cat.columnsByTable[objectRefKey(ref)]?.length ?? 0) === 0),
+          cat.columnsByTable,
+        )
+      : { ...cat.columnsByTable };
+    if (get().catalog === cat) set({ catalog: { ...cat, columnsByTable } });
+
+    const tables = [...resolved.keys()].flatMap((name) => {
+      const columns = columnsByTable[name];
+      return columns && columns.length > 0 ? [{ name, columns: toFacts(columns) }] : [];
+    });
+    const returned = new Set(tables.map((table) => table.name));
+    const relations = cat.relations.flatMap((relation): SchemaRelation[] => {
+      const from = objectRefKey(relation.from);
+      const to = objectRefKey(relation.to);
+      return returned.has(from) && returned.has(to)
+        ? [{ from, columns: relation.columns, to, refColumns: relation.refColumns }]
+        : [];
+    });
+    return {
+      tables,
+      ...(relations.length > 0 ? { relations } : {}),
+    };
   };
 
   /** The build currently in flight, so a second caller joins it instead of
@@ -675,6 +753,118 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       catalogBuild = null;
     });
     return catalogBuild;
+  };
+
+  const providerValue = (
+    value: ReferenceChoice['values'][number]['value'],
+  ): string | number | boolean | null => {
+    if (typeof value === 'bigint') return value.toString();
+    if (value instanceof Uint8Array) {
+      return [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+    return value;
+  };
+
+  const runGeneration = async (
+    nl: string,
+    resolvedInputs: readonly ResolvedAssistantInput[],
+    recordHistory: boolean,
+  ): Promise<void> => {
+    const { current, nlHistory } = get();
+    if (!generator) return;
+    generationAbort?.abort();
+    const controller = new AbortController();
+    generationAbort = controller;
+    const nextNlHistory = recordHistory
+      ? (
+          nlHistory[nlHistory.length - 1] === nl ? nlHistory : [...nlHistory, nl]
+        ).slice(-NL_HISTORY_LIMIT)
+      : nlHistory;
+    set({
+      mode: 'generating',
+      assistantError: null,
+      assistantClarification: null,
+      referencePicker: null,
+      notice: null,
+      nlHistory: nextNlHistory,
+    });
+    if (!get().catalog) await buildCatalog();
+    const focusHydration = ensureFocusCatalog(current);
+    if (focusHydration) await focusHydration;
+    if (generationAbort !== controller) return;
+    const schema: SchemaContext = (() => {
+      const cat = get().catalog;
+      return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
+    })();
+    const focus = current ? objectRefKey(current) : undefined;
+    const profile = activeProfile();
+    const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
+    const r = await generateSql(
+      generator,
+      {
+        task: {
+          kind: 'generate',
+          prompt: nl,
+          ...(focus ? { focus } : {}),
+          ...(resolvedInputs.length > 0 ? { resolvedInputs } : {}),
+        },
+        schema,
+        dialect,
+        canRequestInput: resolvedInputs.length === 0,
+      },
+      {
+        signal: controller.signal,
+        ...(schema.omitted ? { lookup: resolveTables } : {}),
+      },
+    );
+    if (generationAbort !== controller) return;
+    generationAbort = null;
+    if (!r.ok) {
+      set({ mode: 'normal', assistantError: r.error.message });
+      return;
+    }
+    if (isInputRequest(r.value)) {
+      if (resolvedInputs.length > 0) {
+        set({ mode: 'normal', assistantError: 'the model requested input after it was supplied' });
+        return;
+      }
+      const first = r.value.needInput[0];
+      const relation = first
+        ? relationForInputNeed(first, [
+            ...(get().catalog?.relations ?? []),
+            ...get().structureRelations,
+          ])
+        : null;
+      if (!first || !relation) {
+        set({
+          mode: 'normal',
+          assistantError: first?.question ?? 'the model requested an unknown foreign key',
+        });
+        return;
+      }
+      set({
+        mode: 'normal',
+        assistantClarification: {
+          prompt: nl,
+          needs: r.value.needInput,
+          index: 0,
+          resolvedInputs: [],
+        },
+      });
+      await get().openReferencePicker(
+        { kind: 'assistant', question: first.question },
+        relation,
+      );
+      return;
+    }
+    set({
+      mode: 'normal',
+      ...draftReplacement(r.value.sql),
+      assistantExplanation: r.value.explanation,
+      assistantKind: r.value.kind,
+      focus: 'editor',
+      editorExpanded: true,
+    });
   };
 
   const actions: EditorActions = {
@@ -838,6 +1028,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       if (!get().catalog) void buildCatalog();
       set({
         mode: 'nl',
+        referencePicker: null,
+        assistantClarification: null,
         focus: 'editor',
         editorExpanded: true,
         error: null,
@@ -849,88 +1041,66 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const activeGeneration = generationAbort;
       generationAbort = null;
       activeGeneration?.abort();
-      const { mode } = get();
-      if (mode === 'nl' || mode === 'generating') {
+      const { mode, referencePicker } = get();
+      const clarifying = referencePicker?.owner.kind === 'assistant';
+      if (mode === 'nl' || mode === 'generating' || clarifying) {
         set({
           mode: 'normal',
+          ...(clarifying ? { referencePicker: null, assistantClarification: null } : {}),
           ...(activeGeneration ? { notice: 'AI generation cancelled' } : {}),
         });
       }
     },
 
     generateFromNl: async (prompt) => {
-      const { current, nlHistory } = get();
       const nl = prompt.trim();
       if (!generator || !nl) {
         set({ mode: 'normal' });
         return;
       }
-      generationAbort?.abort();
-      const controller = new AbortController();
-      generationAbort = controller;
-      const nextNlHistory = (
-        nlHistory[nlHistory.length - 1] === nl ? nlHistory : [...nlHistory, nl]
-      ).slice(-NL_HISTORY_LIMIT);
-      set({
-        mode: 'generating',
-        assistantError: null,
-        notice: null,
-        nlHistory: nextNlHistory,
-      });
-      // The catalog builds lazily on editor focus and is not awaited there, so
-      // asking right after opening the editor used to reach the model with an
-      // empty schema — silently, and on a large database as the NORMAL case.
-      // Joining the in-flight build costs a moment; generating blind costs the
-      // answer. Cancelling meanwhile is still honoured: the ownership check
-      // below discards this run's result either way.
-      if (!get().catalog) await buildCatalog();
-      // esc during that wait means no request should go out at all — checking
-      // only after the response would still spend the call.
-      if (generationAbort !== controller) return;
-      const schema: SchemaContext = (() => {
-        const cat = get().catalog;
-        return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
-      })();
-      const focus = current ? objectRefKey(current) : undefined;
-      const profile = activeProfile();
-      const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
-      const r = await generateSql(
-        generator,
-        {
-          task: {
-            kind: 'generate',
-            prompt: nl,
-            ...(focus ? { focus } : {}),
+      await runGeneration(nl, [], true);
+    },
+
+    applyAssistantReference: async (choice: ReferenceChoice) => {
+      const clarification = get().assistantClarification;
+      const need = clarification?.needs[clarification.index];
+      if (!clarification || !need) return;
+      const selected = new Map(choice.values.map((value) => [value.column, value.value]));
+      const resolved: ResolvedAssistantInput = {
+        table: objectRefKey(choice.relation.from),
+        columns: choice.relation.columns,
+        values: choice.relation.columns.map((column) => providerValue(selected.get(column) ?? null)),
+      };
+      const resolvedInputs = [...clarification.resolvedInputs, resolved];
+      const nextIndex = clarification.index + 1;
+      const nextNeed = clarification.needs[nextIndex];
+      if (nextNeed) {
+        const relation = relationForInputNeed(nextNeed, [
+          ...(get().catalog?.relations ?? []),
+          ...get().structureRelations,
+        ]);
+        if (!relation) {
+          set({
+            assistantClarification: null,
+            assistantError: nextNeed.question,
+          });
+          return;
+        }
+        set({
+          assistantClarification: {
+            ...clarification,
+            index: nextIndex,
+            resolvedInputs,
           },
-          schema,
-          dialect,
-        },
-        {
-          signal: controller.signal,
-          // Only offer the follow-up when something was actually held back —
-          // with the whole schema sent there is nothing to ask for, and the
-          // extra tool would only buy a chance of a needless second round trip.
-          ...(schema.omitted ? { lookup: resolveTables } : {}),
-        },
-      );
-      // Cancellation or a replacement request revokes this run's ownership.
-      // Some providers may still settle after abort; such a result is stale.
-      if (generationAbort !== controller) return;
-      generationAbort = null;
-      if (!r.ok) {
-        set({ mode: 'normal', assistantError: r.error.message });
+        });
+        await get().openReferencePicker(
+          { kind: 'assistant', question: nextNeed.question },
+          relation,
+        );
         return;
       }
-      // Fill the editor for review — NEVER auto-execute (§5.2). Reviewing needs
-      // the full pane, so expand it even if the user collapsed it mid-generation.
-      set({
-        mode: 'normal',
-        ...draftReplacement(r.value.sql),
-        assistantExplanation: r.value.explanation,
-        assistantKind: r.value.kind,
-        focus: 'editor',
-        editorExpanded: true,
-      });
+      set({ assistantClarification: null });
+      await runGeneration(clarification.prompt, resolvedInputs, false);
     },
 
     repairFailedQuery: async () => {
@@ -969,6 +1139,10 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       generationAbort = null;
       if (!r.ok) {
         set({ mode: 'normal', assistantError: r.error.message });
+        return;
+      }
+      if (isInputRequest(r.value)) {
+        set({ mode: 'normal', assistantError: 'repair unexpectedly requested user input' });
         return;
       }
       set({

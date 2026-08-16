@@ -123,6 +123,39 @@ test('a column carries its type, key role and nullability', () => {
   expect(p).toContain('projects(id uuid PK, name text NOT NULL, description text)');
 });
 
+test('insert omission facts tell the model what to supply and what to leave alone', () => {
+  const p = buildUserPrompt({
+    ...base,
+    schema: {
+      tables: [{
+        name: 'users',
+        columns: [
+          col('id', {
+            type: 'integer',
+            nullable: false,
+            primaryKey: true,
+            insertBehavior: { kind: 'default', expression: 'identity' },
+          }),
+          col('name', {
+            nullable: false,
+            insertBehavior: { kind: 'required' },
+          }),
+          col('slug', {
+            insertBehavior: { kind: 'generated', expression: 'lower(name)' },
+          }),
+        ],
+      }],
+    },
+  });
+  expect(p).toContain('id integer PK DEFAULT(identity)');
+  expect(p).toContain('name text NOT NULL INSERT REQUIRED');
+  expect(p).toContain('slug text GENERATED(lower(name))');
+
+  const rules = buildSystemPrompt(base);
+  expect(rules).toContain('supply every INSERT REQUIRED column');
+  expect(rules).toContain('omit GENERATED columns');
+});
+
 test('enum values are rendered verbatim, so the model cannot invent a translation', () => {
   const p = buildUserPrompt({
     ...base,
@@ -166,8 +199,34 @@ test('the system prompt explains the column notation and asks for assumptions', 
   expect(s).toContain('the only values an enum column accepts');
   expect(s).toContain('do not translate a stored');
   expect(s).toContain('conventional lowercase English');
-  expect(s).toContain('resolved with a subquery rather'); // no invented FK literals
+  expect(s).toContain('subquery when the request identifies that row');
+  expect(s).toContain('Never choose an arbitrary');
+  expect(s).toContain('parent with LIMIT 1');
   expect(s).toContain('Explain what you ASSUMED');
+});
+
+test('a caller that can clarify offers parent selection instead of placeholders', () => {
+  const system = buildSystemPrompt({ ...base, canRequestInput: true });
+  expect(system).toContain('call request_input');
+  expect(system).toContain('Do not invent a placeholder');
+});
+
+test('a selected parent key is rendered as exact resolved data', () => {
+  const prompt = buildUserPrompt({
+    ...base,
+    task: {
+      kind: 'generate',
+      prompt: 'create an account',
+      resolvedInputs: [{
+        table: 'public.account',
+        columns: ['user_id'],
+        values: ['user-2'],
+      }],
+    },
+  });
+  expect(prompt).toContain('User-resolved foreign-key inputs');
+  expect(prompt).toContain('public.account(user_id) = ["user-2"]');
+  expect(prompt).not.toContain('Grace');
 });
 
 test('declared foreign keys are rendered as copyable join pairs', () => {

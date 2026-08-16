@@ -1,6 +1,7 @@
 import { test, expect } from 'bun:test';
 import { generateSql } from '../GenerateSql.ts';
-import type { SqlGenerator } from '../../ports/SqlGenerator.ts';
+import type { GeneratedQuery, GenerateSqlOutcome } from '../GenerateSql.ts';
+import type { SqlDraftInput, SqlGenerator } from '../../ports/SqlGenerator.ts';
 import { unwrap } from '../../../shared/Result.ts';
 
 const fakeGen = (sql: string): SqlGenerator => ({
@@ -13,16 +14,39 @@ const input = {
   dialect: 'SQLite',
 };
 
+const generated = (outcome: GenerateSqlOutcome): GeneratedQuery => {
+  if ('needInput' in outcome) throw new Error('expected generated SQL');
+  return outcome;
+};
+
 test('generates SQL and classifies a read', async () => {
-  const r = unwrap(await generateSql(fakeGen('SELECT 1'), input));
+  const r = generated(unwrap(await generateSql(fakeGen('SELECT 1'), input)));
   expect(r.sql).toBe('SELECT 1');
   expect(r.kind).toBe('read');
   expect(r.explanation).toBe('because reasons');
 });
 
 test('classifies a generated write', async () => {
-  const r = unwrap(await generateSql(fakeGen('UPDATE t SET a = 1'), input));
+  const r = generated(unwrap(await generateSql(fakeGen('UPDATE t SET a = 1'), input)));
   expect(r.kind).toBe('write');
+});
+
+test('returns a structured input request without classifying or inventing SQL', async () => {
+  const needInput = [{
+    table: 'public.account',
+    columns: ['user_id'],
+    question: 'Which user should own this account?',
+  }];
+  const generator: SqlGenerator = {
+    generate: async () => ({ needInput }),
+  };
+
+  const result = unwrap(await generateSql(generator, {
+    ...input,
+    canRequestInput: true,
+  }));
+
+  expect(result).toEqual({ needInput });
 });
 
 test('a generator failure becomes an err Result, not a throw', async () => {
@@ -68,18 +92,18 @@ test('a request for missing tables is served once, then the retry must answer', 
   };
   let asked: readonly string[] = [];
 
-  const r = unwrap(
+  const r = generated(unwrap(
     await generateSql(
       generator,
       { ...input, schema: { tables: [], omitted: { tableCount: 3, schemas: ['vendor'] } } },
       {
         lookup: async (names) => {
           asked = names;
-          return [{ name: 'vendor.invoices', columns: [] }];
+          return { tables: [{ name: 'vendor.invoices', columns: [] }] };
         },
       },
     ),
-  );
+  ));
 
   expect(asked).toEqual(['vendor.invoices']);
   expect(seen[0]).toEqual({ tables: [], canAsk: true });
@@ -110,15 +134,56 @@ test('the retry keeps the declared keys the first attempt was given', async () =
     {
       ...input,
       schema: {
-        tables: [{ name: 'app.orders', columns: [] }],
+        tables: [
+          { name: 'app.orders', columns: [] },
+          { name: 'app.shipments', columns: [] },
+        ],
         relations,
         omitted: { tableCount: 3, schemas: ['vendor'] },
       },
     },
-    { lookup: async () => [{ name: 'vendor.invoices', columns: [] }] },
+    { lookup: async () => ({ tables: [{ name: 'vendor.invoices', columns: [] }] }) },
   );
 
   expect(seen).toEqual([relations, relations]);
+});
+
+test('the retry receives declared keys discovered with the requested table', async () => {
+  const relation = {
+    from: 'public.account',
+    columns: ['user_id'],
+    to: 'public.user',
+    refColumns: ['id'],
+  };
+  let retry: Parameters<SqlGenerator['generate']>[0] | null = null;
+  let calls = 0;
+  const generator: SqlGenerator = {
+    generate: async (next) => {
+      calls += 1;
+      if (calls === 1) return { needTables: ['public.account'] };
+      retry = next;
+      return { sql: 'SELECT 1', explanation: '' };
+    },
+  };
+
+  await generateSql(
+    generator,
+    {
+      ...input,
+      schema: { tables: [], omitted: { tableCount: 2, schemas: ['public'] } },
+    },
+    {
+      lookup: async () => ({
+        tables: [
+          { name: 'public.account', columns: [] },
+          { name: 'public.user', columns: [] },
+        ],
+        relations: [relation],
+      }),
+    },
+  );
+
+  expect((retry as unknown as SqlDraftInput).schema.relations).toEqual([relation]);
 });
 
 test('without a lookup the generator is never offered the follow-up', async () => {
@@ -137,7 +202,7 @@ test('a generator that asks again instead of answering fails loudly', async () =
   const generator: SqlGenerator = {
     generate: async () => ({ needTables: ['whatever'] }),
   };
-  const r = await generateSql(generator, input, { lookup: async () => [] });
+  const r = await generateSql(generator, input, { lookup: async () => ({ tables: [] }) });
   expect(r.ok).toBe(false);
 });
 
@@ -154,7 +219,7 @@ test('a repair can resolve an omitted table through the same bounded follow-up',
         : { sql: 'SELECT total FROM orders', explanation: 'reads total from orders' };
     },
   };
-  const r = unwrap(
+  const r = generated(unwrap(
     await generateSql(
       generator,
       {
@@ -166,9 +231,9 @@ test('a repair can resolve an omitted table through the same bounded follow-up',
         },
         schema: { tables: [], omitted: { tableCount: 1, schemas: [] } },
       },
-      { lookup: async () => [{ name: 'orders', columns: [] }] },
+      { lookup: async () => ({ tables: [{ name: 'orders', columns: [] }] }) },
     ),
-  );
+  ));
   expect(seen).toEqual([
     { canAsk: true, tables: [] },
     { canAsk: false, tables: ['orders'] },

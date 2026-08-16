@@ -17,6 +17,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  InsertBehavior,
   Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
@@ -24,6 +25,7 @@ import type { CascadeDrop, WriteRefusal } from '../../../../domain/datasource/Da
 import type { RawResult } from '../Driver.ts';
 import { buildWhere, buildOrderBy } from '../whereBuilder.ts';
 import { buildInsert, buildUpdate, buildDelete } from '../dml.ts';
+import { idGenerationForSqlType } from '../idGeneration.ts';
 
 /** Quote a SQL identifier, escaping embedded double-quotes. */
 const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
@@ -75,8 +77,13 @@ export class SqliteDialect implements Dialect {
 
   describeQuery(ref: ObjectRef): Query {
     return sql(
-      `SELECT name, type, "notnull", pk FROM pragma_table_info(?)`,
-      [ref.name],
+      `SELECT x.name, x.type, x."notnull", x.pk, x.dflt_value, x.hidden,
+              EXISTS(
+                SELECT 1 FROM sqlite_master m
+                 WHERE m.name = ? AND upper(m.sql) LIKE '%WITHOUT ROWID%'
+              ) AS without_rowid
+         FROM pragma_table_xinfo(?) x`,
+      [ref.name, ref.name],
     );
   }
 
@@ -85,17 +92,44 @@ export class SqliteDialect implements Dialect {
     const iType = col(raw, 'type');
     const iNotNull = col(raw, 'notnull');
     const iPk = col(raw, 'pk');
+    const iDefault = col(raw, 'dflt_value');
+    const iHidden = col(raw, 'hidden');
+    const iWithoutRowid = col(raw, 'without_rowid');
+    const primaryKeyColumns = raw.rows.filter((r) => Number(r[iPk]) > 0).length;
     return raw.rows.map((r) => {
       const dataType = String(r[iType] ?? '');
       const jsonKind = this.jsonKindOfType(dataType);
       // Declared BOOLEAN is only a convention (NUMERIC affinity storing 0/1),
       // but it is the author's intent — honor it so edits bind 1/0, not text.
       const isBool = /^bool(ean)?$/i.test(dataType);
+      const nullable = Number(r[iNotNull]) === 0;
+      const isGenerated = iHidden >= 0 && Number(r[iHidden]) > 0;
+      const isRowidAlias =
+        primaryKeyColumns === 1 &&
+        Number(r[iPk]) > 0 &&
+        dataType.toUpperCase() === 'INTEGER' &&
+        !(iWithoutRowid >= 0 && Number(r[iWithoutRowid]) > 0);
+      const hasDefault = iDefault >= 0 && r[iDefault] != null;
+      const insertBehavior: InsertBehavior = isGenerated
+        ? { kind: 'generated' }
+        : isRowidAlias
+          ? { kind: 'default', expression: 'rowid' }
+          : hasDefault
+            ? { kind: 'default', expression: String(r[iDefault]) }
+            : nullable
+              ? { kind: 'nullable' }
+              : { kind: 'required' };
+      const isPrimaryKey = Number(r[iPk]) > 0;
+      const idGeneration = isPrimaryKey
+        ? idGenerationForSqlType(dataType)
+        : undefined;
       return {
         name: String(r[iName]),
         dataType,
-        nullable: Number(r[iNotNull]) === 0,
-        isPrimaryKey: Number(r[iPk]) > 0,
+        nullable,
+        isPrimaryKey,
+        insertBehavior,
+        ...(idGeneration ? { idGeneration } : {}),
         ...(jsonKind ? { jsonKind } : {}),
         ...(isBool ? { valueKind: 'boolean' as const } : {}),
       };
@@ -202,7 +236,7 @@ export class SqliteDialect implements Dialect {
   }
 
   insertQuery(ref: ObjectRef, row: RowPatch): Query {
-    const dml = buildInsert(quoteIdent(ref.name), row, quoteIdent, ph);
+    const dml = buildInsert(quoteIdent(ref.name), row, quoteIdent, ph, 'DEFAULT VALUES');
     return sql(dml.text, dml.params);
   }
 

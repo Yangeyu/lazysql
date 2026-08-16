@@ -30,7 +30,8 @@ import {
   type BrowseSpec,
 } from '../../../domain/query/Query.ts';
 import { browseTable } from '../../../application/usecases/BrowseTable.ts';
-import { updateRow, deleteRow } from '../../../application/usecases/EditRow.ts';
+import { updateRow } from '../../../application/usecases/UpdateRow.ts';
+import { deleteRow } from '../../../application/usecases/DeleteRow.ts';
 import {
   cellDraftValue,
   cellEditText,

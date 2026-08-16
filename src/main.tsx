@@ -27,6 +27,7 @@ import { Root } from './presentation/app/Root.tsx';
 import { createDataSource } from './adapters/datasource/registry.ts';
 import { createSystemClipboard } from './adapters/clipboard/SystemClipboard.ts';
 import { FileExporter } from './adapters/export/FileExporter.ts';
+import { ConstraintIdGenerator } from './adapters/id/ConstraintIdGenerator.ts';
 import { YamlConnectionRepository } from './adapters/persistence/YamlConnectionRepository.ts';
 import { JsonQueryHistoryStore } from './adapters/persistence/JsonQueryHistoryStore.ts';
 import { FileSecretStore } from './adapters/persistence/FileSecretStore.ts';
@@ -229,6 +230,7 @@ createRoot(renderer).render(
     connectionService={connectionService}
     initial={initial}
     generator={generator}
+    idGenerator={new ConstraintIdGenerator()}
     clipboard={createSystemClipboard()}
     historyStore={history}
     exporter={new FileExporter()}

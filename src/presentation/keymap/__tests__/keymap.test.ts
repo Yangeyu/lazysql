@@ -24,9 +24,15 @@ test('deriveContext ranks the input modes above pane focus', () => {
   expect(deriveContext({ ...base, mode: 'connform' })).toBe('connform');
   expect(deriveContext({ ...base, mode: 'filter' })).toBe('filter');
   expect(deriveContext({ ...base, mode: 'confirm' })).toBe('confirm');
+  expect(deriveContext({ ...base, mode: 'rowInsert' })).toBe('rowInsert');
   expect(deriveContext({ ...base, mode: 'nl', focus: 'editor' })).toBe('nl');
   expect(deriveContext({ ...base, mode: 'generating', focus: 'editor' })).toBe('generating');
   expect(deriveContext({ ...base, mode: 'querying', focus: 'editor' })).toBe('querying');
+});
+
+test('the shared reference selector owns keys for both list and search phases', () => {
+  expect(deriveContext({ ...base, referencePicker: { phase: 'list' } })).toBe('referencePicker');
+  expect(deriveContext({ ...base, referencePicker: { phase: 'search' } })).toBe('referenceSearch');
 });
 
 test('deriveContext falls back to plain pane focus', () => {
@@ -36,8 +42,9 @@ test('deriveContext falls back to plain pane focus', () => {
 });
 
 test('footerHints and helpGroups read the same registry for a context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   expect(footerHints('grid', flags)).toContain('sort');
+  expect(footerHints('grid', flags)).toContain('ask AI');
   expect(footerHints('grid', flags)).toContain('export'); // X export the view (ADR 0012)
   expect(footerHints('sidebar', flags)).toContain('export'); // X export the selected table
   expect(helpGroups('grid', flags)[0]?.title).toBe('Data grid');
@@ -46,7 +53,7 @@ test('footerHints and helpGroups read the same registry for a context', () => {
 });
 
 test('footerHints curates to the primary actions; the ? panel keeps the full list', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   // Movement (hint 'row') is muscle memory — omitted from the curated footer…
   expect(footerHints('grid', flags)).not.toContain('row');
   // …but the `?` overlay still lists it, deduped (up AND k → one 'row' entry).
@@ -60,7 +67,7 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
 });
 
 test('footerHints pins q quit · ? help · F1 actions at the end of a nav context', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   const bar = footerHints('sidebar', flags);
   expect(bar).toContain('quit');
   expect(bar).toContain('help');
@@ -72,7 +79,7 @@ test('footerHints pins q quit · ? help · F1 actions at the end of a nav contex
 });
 
 test('footerHints leads with the action that reopens dismissed error details', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: true, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: true, filterReturnAvailable: false, repairAvailable: false };
   expect(footerHints('grid', flags).startsWith('! details')).toBe(true);
   expect(helpGroups('grid', flags)[1]?.bindings.some((b) => b.hint === 'details')).toBe(true);
 });
@@ -88,6 +95,8 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     actionPalette: null,
     queryable: true,
     nlAvailable: true,
+    insertable: false,
+    current: null,
     error: null,
     errorDismissed: null,
     cellView: null,
@@ -142,6 +151,71 @@ test('dispatchKey: a grid key runs its bound action', () => {
   expect(s.gridDown).toHaveBeenCalledTimes(1);
 });
 
+test('dispatchKey: insert is gated by the current source and browse object', () => {
+  const beginInsert = mock(() => {});
+  const disabled = stub({ beginInsert });
+  dispatchKey(disabled, key({ name: 'i', sequence: 'i' }), env());
+  expect(beginInsert).not.toHaveBeenCalled();
+
+  const enabled = stub({
+    insertable: true,
+    current: { name: 'items', kind: 'table' },
+    beginInsert,
+  } as Partial<AppState>);
+  dispatchKey(enabled, key({ name: 'i', sequence: 'i' }), env());
+  expect(beginInsert).toHaveBeenCalledTimes(1);
+
+  const view = stub({
+    insertable: true,
+    current: { name: 'items_view', kind: 'view' },
+    beginInsert,
+  } as Partial<AppState>);
+  dispatchKey(view, key({ name: 'i', sequence: 'i' }), env());
+  expect(beginInsert).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: Quick Add owns field-state chords and escape', () => {
+  const setInsertFieldKind = mock((_kind: 'omit' | 'null' | 'value') => {});
+  const cycleInsertChoice = mock(() => {});
+  const activateInsertField = mock(async () => {});
+  const cancelInsert = mock(() => {});
+  const s = stub({
+    mode: 'rowInsert',
+    setInsertFieldKind,
+    cycleInsertChoice,
+    activateInsertField,
+    cancelInsert,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'n', ctrl: true }), env());
+  dispatchKey(s, key({ name: 'e', ctrl: true }), env());
+  dispatchKey(s, key({ name: 'space', ctrl: true }), env());
+  dispatchKey(s, key({ name: 'return' }), env());
+  dispatchKey(s, key({ name: 'escape' }), env());
+
+  expect(setInsertFieldKind).toHaveBeenNthCalledWith(1, 'null');
+  expect(setInsertFieldKind).toHaveBeenNthCalledWith(2, 'value');
+  expect(cycleInsertChoice).toHaveBeenCalledTimes(1);
+  expect(activateInsertField).toHaveBeenCalledTimes(1);
+  expect(cancelInsert).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: the parent selector chooses rows and escape returns to its owner', () => {
+  const chooseReference = mock(async () => {});
+  const cancelReferencePicker = mock(() => {});
+  const s = stub({
+    referencePicker: { phase: 'list' } as AppState['referencePicker'],
+    chooseReference,
+    cancelReferencePicker,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'return' }), env());
+  dispatchKey(s, key({ name: 'escape' }), env());
+
+  expect(chooseReference).toHaveBeenCalledTimes(1);
+  expect(cancelReferencePicker).toHaveBeenCalledTimes(1);
+});
+
 test('F1 opens action search even while a text context owns ordinary keys', () => {
   const s = stub({ focus: 'editor' });
 
@@ -151,7 +225,7 @@ test('F1 opens action search even while a text context owns ordinary keys', () =
 });
 
 test('action search is derived from runnable keymap rows and filters all fields', () => {
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
 
   expect(actionEntries('grid', flags, 'clipboard').map((entry) => entry.label)).toEqual(['copy']);
   expect(actionEntries('grid', flags, 'switch picker').map((entry) => entry.label)).toEqual(['conn']);
@@ -189,6 +263,7 @@ test('Shift+Tab moves backward in the action palette', () => {
   expect(moveAction).toHaveBeenCalledWith(-1, actionEntries('grid', {
     queryable: true,
     nlAvailable: true,
+    insertAvailable: false,
     errorAvailable: false,
     filterReturnAvailable: false,
     repairAvailable: false,
@@ -216,7 +291,7 @@ test('dispatchKey: 0/$ jump the column cursor to the first / last column', () =>
 test('the column-ends jump carries its own hint, so the ? overlay lists it', () => {
   // `shown()` dedupes by hint: reusing the 'col' of ←/→ h/l would silently drop
   // this row from the footer and the overlay while the key still fired.
-  const flags = { queryable: true, nlAvailable: true, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
   const gridGroup = helpGroups('grid', flags)[0];
   expect(gridGroup?.bindings.filter((b) => b.hint === 'col ends').length).toBe(1);
 });

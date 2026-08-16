@@ -17,7 +17,10 @@ import type {
 import {
   buildSystemPrompt,
   buildUserPrompt,
+  parseRequestedInput,
   parseRequestedTables,
+  REQUEST_INPUT_DESCRIPTION,
+  REQUEST_INPUT_PARAMETERS,
   REQUEST_TABLES_DESCRIPTION,
   REQUEST_TABLES_PARAMETERS,
 } from '../prompt.ts';
@@ -49,6 +52,12 @@ const REQUEST_TABLES_TOOL = {
   input_schema: REQUEST_TABLES_PARAMETERS,
 };
 
+const REQUEST_INPUT_TOOL = {
+  name: 'request_input',
+  description: REQUEST_INPUT_DESCRIPTION,
+  input_schema: REQUEST_INPUT_PARAMETERS,
+};
+
 export class AnthropicSqlGenerator implements SqlGenerator {
   /** Stable id for diagnostics / provider selection. */
   readonly provider = 'anthropic';
@@ -65,12 +74,14 @@ export class AnthropicSqlGenerator implements SqlGenerator {
       model: this.model,
       max_tokens: 2000,
       system: buildSystemPrompt(input),
-      tools: input.canRequestTables
-        ? [EMIT_SQL_TOOL, REQUEST_TABLES_TOOL]
-        : [EMIT_SQL_TOOL],
+      tools: [
+        EMIT_SQL_TOOL,
+        ...(input.canRequestTables ? [REQUEST_TABLES_TOOL] : []),
+        ...(input.canRequestInput ? [REQUEST_INPUT_TOOL] : []),
+      ],
       // With one tool, name it; with two, `any` still forces a tool call but
       // leaves the choice — naming one would defeat offering the other.
-      tool_choice: input.canRequestTables
+      tool_choice: input.canRequestTables || input.canRequestInput
         ? { type: 'any' }
         : { type: 'tool', name: 'emit_sql' },
       messages: [{ role: 'user', content: buildUserPrompt(input) }],
@@ -86,6 +97,11 @@ export class AnthropicSqlGenerator implements SqlGenerator {
         : [];
       if (needTables.length > 0) return { needTables };
       throw new Error('model asked for tables instead of returning SQL');
+    }
+    if (block.name === 'request_input') {
+      const needInput = input.canRequestInput ? parseRequestedInput(block.input) : [];
+      if (needInput.length > 0) return { needInput };
+      throw new Error('model asked for input instead of returning SQL');
     }
     const out = block.input as { sql?: string; explanation?: string };
     const sql = out.sql ? cleanGeneratedSql(out.sql) : '';

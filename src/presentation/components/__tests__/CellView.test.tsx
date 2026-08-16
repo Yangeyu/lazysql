@@ -16,6 +16,7 @@ import { footerHints, type KeyFlags } from '../../keymap/keymap.ts';
 const flags: KeyFlags = {
   queryable: true,
   nlAvailable: false,
+  insertAvailable: false,
   errorAvailable: false,
   filterReturnAvailable: false,
   repairAvailable: false,

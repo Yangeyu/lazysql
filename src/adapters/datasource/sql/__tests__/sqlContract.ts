@@ -155,7 +155,7 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(s?.kind === 'source' && s.text).toMatch(/select/i);
   });
 
-  t('describe reports the primary key and nullability', async () => {
+  t('describe reports keys, nullability, and INSERT omission semantics', async () => {
     const cols = columnsOf(await asIntrospectable(src())!.describe(e.widget));
     const id = cols.find((c) => c.name === 'id');
     const label = cols.find((c) => c.name === 'label');
@@ -163,6 +163,8 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(id?.nullable).toBe(false);
     expect(label?.isPrimaryKey).toBe(false);
     expect(label?.nullable).toBe(true);
+    expect(id?.insertBehavior?.kind).toBe('default');
+    expect(label?.insertBehavior).toEqual({ kind: 'nullable' });
   });
 
   t('describe marks the boolean column valueKind, and only it', async () => {
@@ -312,5 +314,18 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     const del = await editable.delete(e.widget, [{ column: 'id', value: id }]);
     expect(del.affected).toBe(1);
     expect(await valueAt(id, 'label')).toBeNull();
+  });
+
+  t('an empty insert delegates every column to its database default', async () => {
+    const editable = asRowEditable(src())!;
+    const ins = await editable.insert(e.widget, []);
+    expect(ins.affected).toBe(1);
+
+    const created = await asQueryable(src())!.execute(
+      sql('SELECT id FROM widget WHERE label IS NULL AND qty IS NULL ORDER BY id DESC LIMIT 1'),
+    );
+    const id = Number(created.rows[0]?.[0]);
+    expect(id).toBeGreaterThan(0);
+    expect((await editable.delete(e.widget, [{ column: 'id', value: id }])).affected).toBe(1);
   });
 };

@@ -64,3 +64,11 @@ export class ExportError extends Error {
     this.name = new.target.name;
   }
 }
+
+/** The configured field constraint could not produce a program-owned ID. */
+export class IdGenerationError extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = new.target.name;
+  }
+}

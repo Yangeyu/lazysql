@@ -20,6 +20,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  InsertBehavior,
   Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
@@ -27,6 +28,7 @@ import type { CascadeDrop, WriteRefusal } from '../../../../domain/datasource/Da
 import type { RawResult } from '../Driver.ts';
 import { buildWhere, buildOrderBy } from '../whereBuilder.ts';
 import { buildInsert, buildUpdate, buildDelete } from '../dml.ts';
+import { idGenerationForSqlType } from '../idGeneration.ts';
 
 /** Quote an identifier with backticks, escaping embedded backticks. */
 const quoteIdent = (name: string): string => `\`${name.replace(/`/g, '``')}\``;
@@ -106,7 +108,9 @@ export class MySqlDialect implements Dialect {
   describeQuery(ref: ObjectRef): Query {
     return sql(
       // column_type carries the ENUM(...) value list; data_type is only 'enum'.
-      `SELECT column_name, data_type, column_type, is_nullable, column_key
+      `SELECT column_name, data_type, column_type, character_maximum_length,
+              is_nullable, column_key,
+              column_default, extra, generation_expression
        FROM information_schema.columns
        WHERE table_schema = DATABASE() AND table_name = ?
        ORDER BY ordinal_position`,
@@ -118,8 +122,12 @@ export class MySqlDialect implements Dialect {
     const iName = col(raw, 'column_name');
     const iType = col(raw, 'data_type');
     const iColType = col(raw, 'column_type');
+    const iMaxLength = col(raw, 'character_maximum_length');
     const iNullable = col(raw, 'is_nullable');
     const iKey = col(raw, 'column_key');
+    const iDefault = col(raw, 'column_default');
+    const iExtra = col(raw, 'extra');
+    const iGeneration = col(raw, 'generation_expression');
     return raw.rows.map((r) => {
       const dataType = String(r[iType] ?? '');
       const enumValues =
@@ -132,11 +140,33 @@ export class MySqlDialect implements Dialect {
       // trace of the intent; data_type alone says just 'tinyint'.
       const isBool =
         iColType >= 0 && String(r[iColType] ?? '').startsWith('tinyint(1)');
+      const nullable = r[iNullable] === 'YES';
+      const extra = iExtra >= 0 ? String(r[iExtra] ?? '') : '';
+      const generationExpression = iGeneration >= 0
+        ? String(r[iGeneration] ?? '')
+        : '';
+      const hasDefault = iDefault >= 0 && r[iDefault] != null;
+      const defaultExpression = hasDefault ? String(r[iDefault]) : '';
+      const insertBehavior: InsertBehavior = generationExpression
+        ? { kind: 'generated', expression: generationExpression }
+        : /auto_increment/i.test(extra)
+          ? { kind: 'default', expression: 'AUTO_INCREMENT' }
+          : hasDefault
+            ? { kind: 'default', expression: defaultExpression }
+            : nullable
+              ? { kind: 'nullable' }
+              : { kind: 'required' };
+      const isPrimaryKey = r[iKey] === 'PRI';
+      const idGeneration = isPrimaryKey
+        ? idGenerationForSqlType(dataType, iMaxLength >= 0 ? r[iMaxLength] : undefined)
+        : undefined;
       return {
         name: String(r[iName]),
         dataType,
-        nullable: r[iNullable] === 'YES',
-        isPrimaryKey: r[iKey] === 'PRI',
+        nullable,
+        isPrimaryKey,
+        insertBehavior,
+        ...(idGeneration ? { idGeneration } : {}),
         ...(enumValues && enumValues.length > 0 ? { enumValues } : {}),
         ...(jsonKind ? { jsonKind } : {}),
         ...(isBool ? { valueKind: 'boolean' as const } : {}),
@@ -267,7 +297,7 @@ export class MySqlDialect implements Dialect {
   }
 
   insertQuery(ref: ObjectRef, row: RowPatch): Query {
-    const dml = buildInsert(qualify(ref), row, quoteIdent, ph);
+    const dml = buildInsert(qualify(ref), row, quoteIdent, ph, '() VALUES ()');
     return sql(dml.text, dml.params);
   }
 

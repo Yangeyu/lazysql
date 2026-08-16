@@ -19,6 +19,7 @@ import type {
   ColumnDef,
   ObjectKind,
   JsonKind,
+  InsertBehavior,
   Relation,
 } from '../../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch } from '../../../../domain/datasource/edit.ts';
@@ -28,6 +29,7 @@ import { QueryError } from '../../../../domain/errors/errors.ts';
 import type { RawResult } from '../Driver.ts';
 import { buildWhere, buildOrderBy } from '../whereBuilder.ts';
 import { buildInsert, buildUpdate, buildDelete } from '../dml.ts';
+import { idGenerationForSqlType } from '../idGeneration.ts';
 
 const DEFAULT_SCHEMA = 'public';
 
@@ -128,7 +130,10 @@ export class PostgresDialect implements Dialect {
       // udt_name + a per-column label aggregate resolve an enum column, which
       // information_schema reports only as the opaque data_type 'USER-DEFINED'.
       // ARRAY(…) yields text[] (empty for non-enum columns).
-      `SELECT c.column_name, c.data_type, c.udt_name, c.is_nullable,
+      `SELECT c.column_name, c.data_type, c.udt_name, c.character_maximum_length,
+              c.is_nullable,
+              c.column_default, c.is_identity, c.identity_generation,
+              c.is_generated, c.generation_expression,
               COALESCE(pk.is_pk, false) AS is_pk,
               ARRAY(
                 SELECT e.enumlabel
@@ -161,7 +166,13 @@ export class PostgresDialect implements Dialect {
     const iName = col(raw, 'column_name');
     const iType = col(raw, 'data_type');
     const iUdt = col(raw, 'udt_name');
+    const iMaxLength = col(raw, 'character_maximum_length');
     const iNullable = col(raw, 'is_nullable');
+    const iDefault = col(raw, 'column_default');
+    const iIdentity = col(raw, 'is_identity');
+    const iIdentityGeneration = col(raw, 'identity_generation');
+    const iGenerated = col(raw, 'is_generated');
+    const iGenerationExpression = col(raw, 'generation_expression');
     const iPk = col(raw, 'is_pk');
     const iEnum = col(raw, 'enum_values');
     return (r) => {
@@ -175,11 +186,44 @@ export class PostgresDialect implements Dialect {
           ? rawEnum.map(String)
           : undefined;
       const jsonKind = this.jsonKindOfType(dataType);
+      const nullable = r[iNullable] === 'YES';
+      const isIdentity = iIdentity >= 0 && r[iIdentity] === 'YES';
+      const identityGeneration = iIdentityGeneration >= 0
+        ? String(r[iIdentityGeneration] ?? '').toUpperCase()
+        : '';
+      const isGenerated = iGenerated >= 0 && r[iGenerated] === 'ALWAYS';
+      const generationExpression = iGenerationExpression >= 0
+        ? String(r[iGenerationExpression] ?? '')
+        : '';
+      const defaultExpression = iDefault >= 0 && r[iDefault] != null
+        ? String(r[iDefault])
+        : '';
+      const insertBehavior: InsertBehavior = isGenerated || (isIdentity && identityGeneration === 'ALWAYS')
+        ? {
+            kind: 'generated',
+            ...(generationExpression
+              ? { expression: generationExpression }
+              : isIdentity ? { expression: 'identity' } : {}),
+          }
+        : isIdentity || defaultExpression
+          ? {
+              kind: 'default',
+              expression: defaultExpression || 'identity',
+            }
+          : nullable
+            ? { kind: 'nullable' }
+            : { kind: 'required' };
+      const isPrimaryKey = r[iPk] === true;
+      const idGeneration = isPrimaryKey
+        ? idGenerationForSqlType(dataType, iMaxLength >= 0 ? r[iMaxLength] : undefined)
+        : undefined;
       return {
         name: String(r[iName]),
         dataType,
-        nullable: r[iNullable] === 'YES',
-        isPrimaryKey: r[iPk] === true,
+        nullable,
+        isPrimaryKey,
+        insertBehavior,
+        ...(idGeneration ? { idGeneration } : {}),
         ...(enumValues ? { enumValues } : {}),
         ...(jsonKind ? { jsonKind } : {}),
         ...(dataType === 'boolean' ? { valueKind: 'boolean' as const } : {}),
@@ -207,7 +251,10 @@ export class PostgresDialect implements Dialect {
     });
     return sql(
       `SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.udt_name,
-              c.is_nullable, COALESCE(pk.is_pk, false) AS is_pk,
+              c.character_maximum_length, c.is_nullable, c.column_default,
+              c.is_identity, c.identity_generation,
+              c.is_generated, c.generation_expression,
+              COALESCE(pk.is_pk, false) AS is_pk,
               ARRAY(
                 SELECT e.enumlabel
                   FROM pg_enum e
@@ -423,7 +470,7 @@ export class PostgresDialect implements Dialect {
   }
 
   insertQuery(ref: ObjectRef, row: RowPatch): Query {
-    const dml = buildInsert(qualify(ref), row, quoteIdent, ph);
+    const dml = buildInsert(qualify(ref), row, quoteIdent, ph, 'DEFAULT VALUES');
     return sql(dml.text, dml.params);
   }
 

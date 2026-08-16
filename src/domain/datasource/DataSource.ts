@@ -128,6 +128,7 @@ export interface BrowsePreviewable {
  * drift from what runs. Optional (ISP), like BrowsePreviewable.
  */
 export interface EditPreviewable {
+  previewInsert(ref: ObjectRef, row: RowPatch): string;
   previewUpdate(ref: ObjectRef, key: RowKey, patch: RowPatch): string;
   previewDelete(ref: ObjectRef, key: RowKey): string;
 }
@@ -262,10 +263,14 @@ export const asBrowsePreviewable = (
 
 export const asEditPreviewable = (
   s: DataSource,
-): (DataSource & EditPreviewable) | null =>
-  typeof (s as Partial<EditPreviewable>).previewUpdate === 'function'
+): (DataSource & EditPreviewable) | null => {
+  const preview = s as Partial<EditPreviewable>;
+  return typeof preview.previewInsert === 'function' &&
+    typeof preview.previewUpdate === 'function' &&
+    typeof preview.previewDelete === 'function'
     ? (s as DataSource & EditPreviewable)
     : null;
+};
 
 export const asDdlScriptable = (
   s: DataSource,
@@ -276,10 +281,14 @@ export const asDdlScriptable = (
 
 export const asRowEditable = (
   s: DataSource,
-): (DataSource & RowEditable) | null =>
-  typeof (s as Partial<RowEditable>).update === 'function'
+): (DataSource & RowEditable) | null => {
+  const editable = s as Partial<RowEditable>;
+  return typeof editable.insert === 'function' &&
+    typeof editable.update === 'function' &&
+    typeof editable.delete === 'function'
     ? (s as DataSource & RowEditable)
     : null;
+};
 
 export const asWriteErrorExplainable = (
   s: DataSource,

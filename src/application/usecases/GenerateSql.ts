@@ -15,9 +15,10 @@
 import type {
   SqlGenerator,
   SqlDraftInput,
-  SchemaContext,
+  SchemaFragment,
+  InputRequest,
 } from '../ports/SqlGenerator.ts';
-import { isTableRequest } from '../ports/SqlGenerator.ts';
+import { isInputRequest, isTableRequest } from '../ports/SqlGenerator.ts';
 import {
   classifyStatement,
   type StatementKind,
@@ -30,6 +31,8 @@ export interface GeneratedQuery {
   readonly kind: StatementKind;
 }
 
+export type GenerateSqlOutcome = GeneratedQuery | InputRequest;
+
 export interface GenerateOptions {
   readonly signal?: AbortSignal;
   /**
@@ -40,33 +43,48 @@ export interface GenerateOptions {
    */
   readonly lookup?: (
     names: readonly string[],
-  ) => Promise<SchemaContext['tables']>;
+  ) => Promise<SchemaFragment>;
 }
 
-/** Merge the resolved tables in, dropping any already present, and re-state what
- *  is still missing so the second attempt is not told the gap has closed. */
+const relationKey = (relation: NonNullable<SchemaFragment['relations']>[number]): string =>
+  [
+    relation.from,
+    relation.columns.join('\u0000'),
+    relation.to,
+    relation.refColumns.join('\u0000'),
+  ].join('\u0001');
+
+/** Merge the resolved fragment in, dropping duplicates, and re-state what is
+ *  still missing so the second attempt is not told the gap has closed. */
 const withTables = (
   input: SqlDraftInput,
-  extra: SchemaContext['tables'],
+  extra: SchemaFragment,
 ): SqlDraftInput => {
   const present = new Set(input.schema.tables.map((t) => t.name));
-  const added = extra.filter((t) => !present.has(t.name));
+  const added = extra.tables.filter((t) => !present.has(t.name));
+  const tableNames = new Set([...present, ...added.map((table) => table.name)]);
+  const relations = [
+    ...(input.schema.relations ?? []),
+    ...(extra.relations ?? []),
+  ].filter((relation) => tableNames.has(relation.from) && tableNames.has(relation.to));
+  const uniqueRelations = [
+    ...new Map(relations.map((relation) => [relationKey(relation), relation])).values(),
+  ];
   const omitted = input.schema.omitted;
+  const addedNames = new Set(added.map((table) => table.name));
+  const omittedNames = omitted?.names?.filter((name) => !addedNames.has(name));
   return {
     ...input,
     canRequestTables: false,
     schema: {
       tables: [...input.schema.tables, ...added],
-      // The first attempt's edges still hold. Edges of the newly added tables
-      // are NOT known here — `lookup` resolves columns, not keys — so a table
-      // fetched on request arrives without its declared keys and is joined the
-      // way it would have been before any of this existed.
-      ...(input.schema.relations ? { relations: input.schema.relations } : {}),
+      ...(uniqueRelations.length > 0 ? { relations: uniqueRelations } : {}),
       ...(omitted && omitted.tableCount > added.length
         ? {
             omitted: {
               tableCount: omitted.tableCount - added.length,
               schemas: omitted.schemas,
+              ...(omittedNames && omittedNames.length > 0 ? { names: omittedNames } : {}),
             },
           }
         : {}),
@@ -78,7 +96,7 @@ export const generateSql = async (
   generator: SqlGenerator,
   input: SqlDraftInput,
   options: GenerateOptions = {},
-): Promise<Result<GeneratedQuery, Error>> => {
+): Promise<Result<GenerateSqlOutcome, Error>> => {
   const { signal, lookup } = options;
   try {
     const first = await generator.generate(
@@ -87,7 +105,10 @@ export const generateSql = async (
     );
     const out = isTableRequest(first)
       ? await generator.generate(
-          withTables(input, lookup ? await lookup(first.needTables) : []),
+          withTables(
+            input,
+            lookup ? await lookup(first.needTables) : { tables: [] },
+          ),
           signal,
         )
       : first;
@@ -96,6 +117,7 @@ export const generateSql = async (
       // rather than an unmet need — failing beats returning an empty draft.
       return err(new Error('the model asked for tables again instead of answering'));
     }
+    if (isInputRequest(out)) return ok(out);
     return ok({
       sql: out.sql.trim(),
       explanation: out.explanation,

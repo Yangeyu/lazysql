@@ -56,7 +56,6 @@ await $`bun run typecheck`;
 await $`bun test`;
 try {
   await $`bun run test:contracts:live`;
-  await $`bun run eval:full`;
 } finally {
   await $`docker compose -f docker-compose.test.yml down`;
 }

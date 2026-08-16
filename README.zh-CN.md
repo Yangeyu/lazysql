@@ -302,13 +302,13 @@ bun run typecheck   # 严格类型检查
 bun test            # 单元 + 当前可达的适配器契约 + 持久化 + 无头 TUI 集成
 bun run test:contracts:live --down   # 自管四个真实库;任何契约 skip 都失败
 bun run eval        # SQLite/PostgreSQL/MySQL NL→SQL 矩阵;不可达目标可跳过
-bun run eval:full   # 发布门禁:provider 与三个目标必须全部存在
+bun run eval:full   # 开发者显式本地评测:需自己的 provider Key 和全部三个目标
 bun run eval --update-baseline   # 全绿后替换所选方言各自的 baseline
 ```
 
-`bun run eval` 是 prompt、schema 上下文、修复与方言改动的裁判:在 SQLite、PostgreSQL、MySQL 上跑真实 store → catalog → provider → database 链路;修复用例先取得目标数据库的真实报错,再调用与 `^F` 相同的 action。读语句比较执行结果;写语句在目标的真实事务里检查影响行数和版本化业务后置条件,随后回滚,不拿 SQL 子串当正确性。用例集在 `scripts/eval/cases.yaml`,只有真实语法差异才写分方言 gold。每个方言有独立 baseline,身份包含 provider/model、dialect,以及有序 schema + 全量夹具数据的 SHA-256。可比较时任何单例回归或总分下降都失败;不可比较时要求当前目标 100% 通过。baseline 格式错误直接失败,`--update-baseline` 只写入全绿运行。真实 provider 评测不进 `bun test`;`eval:full` 不允许缺 provider 或缺目标。
+`bun run eval` 是 prompt、schema 上下文、修复与方言改动的裁判:在 SQLite、PostgreSQL、MySQL 上跑真实 store → catalog → provider → database 链路;修复用例先取得目标数据库的真实报错,再调用与 `^F` 相同的 action。读语句比较执行结果;写语句在目标的真实事务里检查影响行数和版本化业务后置条件,随后回滚,不拿 SQL 子串当正确性。用例集在 `scripts/eval/cases.yaml`,只有真实语法差异才写分方言 gold。每个方言有独立 baseline,身份包含 provider/model、dialect,以及有序 schema + 全量夹具数据的 SHA-256。可比较时任何单例回归或总分下降都失败;不可比较时要求当前目标 100% 通过。baseline 格式错误直接失败,`--update-baseline` 只写入全绿运行。真实 provider 评测不进 `bun test`;`eval:full` 不允许缺 provider 或缺目标,只由拥有所需 API Key 的开发者显式在本地运行,绝不作为 CI 或发布前置条件。
 
-本地「完成」的客观裁判是 `bun run typecheck && bun test` 全绿。每个数据源适配器都过共享契约(LSP 的可执行验收);普通测试在服务**不可达时自动跳过**,所以无 Docker 的机器仍可开发。CI 与发布要求更强证据:`test:contracts:live` 从 `docker-compose.test.yml` 启动并等待 PostgreSQL、MySQL、MongoDB、Redis,只跑真实库契约,JUnit 中出现一个 skip 也失败。release 脚本与 tag 工作流还强制三方言完整 eval。
+本地「完成」的客观裁判是 `bun run typecheck && bun test` 全绿。每个数据源适配器都过共享契约(LSP 的可执行验收);普通测试在服务**不可达时自动跳过**,所以无 Docker 的机器仍可开发。CI 与发布要求更强的确定性证据:`test:contracts:live` 从 `docker-compose.test.yml` 启动并等待 PostgreSQL、MySQL、MongoDB、Redis,只跑真实库契约,JUnit 中出现一个 skip 也失败。构建或发布 lazysql 永远不要求用户的付费 LLM 凭据。
 
 ```bash
 bun run test:contracts:live --down

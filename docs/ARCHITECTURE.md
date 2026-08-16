@@ -415,11 +415,11 @@ src/
 | **契约测试** | 共享参数化套件 `sql/__tests__/sqlContract.ts`（三 SQL 引擎装配同一组断言，结构上不可漂移）；Mongo/Redis 各自验证能力矩阵的「有与无」 | 强制 LSP，新适配器接入即验收 |
 | TUI | `renderTest`（@opentui/react test-utils 无头渲染真实 App）+ keymap/store 单测 | 渲染与交互可回归 |
 | **架构闸门** | `src/__tests__/architecture.test.ts` | 依赖方向 / 命名导出 / no-console 由测试机械强制，不靠自觉 |
-| **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——同一版本化用例在 SQLite/PostgreSQL/MySQL 跑真实 store → catalog → provider → database 链路；gold 可按方言声明。读语句比较执行结果；写语句在目标真实事务中验证影响行数与业务后置条件后回滚。baseline 按方言分文件，身份含 dialect + provider/model + 有序 schema/全量夹具 SHA-256；不可比较时要求当前 100% 通过。`eval:full` 还要求 provider 与三个目标全部存在。详见 ADR 0017/0018 |
+| **NL→SQL / repair 评测** | `scripts/eval-nl2sql.ts`（`bun run eval`）——同一版本化用例在 SQLite/PostgreSQL/MySQL 跑真实 store → catalog → provider → database 链路；gold 可按方言声明。读语句比较执行结果；写语句在目标真实事务中验证影响行数与业务后置条件后回滚。baseline 按方言分文件，身份含 dialect + provider/model + 有序 schema/全量夹具 SHA-256；不可比较时要求当前 100% 通过。`eval:full` 由拥有 provider Key 的开发者显式运行，不进入 CI/发布。详见 ADR 0017/0018/0020 |
 
 > 「适配器契约测试套件」是本设计的专业要点：它把「LSP 是否被遵守」变成**可执行的验收**。
 > 本地开发门禁是 `bun run typecheck && bun test`；发布证据还必须包含
-> `bun run test:contracts:live` 的四库零 skip 与 `bun run eval:full` 的三方言结果。见 ADR 0018。
+> `bun run test:contracts:live` 的四库零 skip。真实 provider 评测使用用户/开发者自己的 Key，永不阻断发布。见 ADR 0018/0020。
 
 ---
 

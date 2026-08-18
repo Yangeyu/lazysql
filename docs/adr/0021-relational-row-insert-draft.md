@@ -33,7 +33,10 @@
    声明键）、user（普通业务输入）。优先级为 database → reference → program → user，外键 ID 永不生成。
    历史行不能证明当前应用的 ID 格式，因此禁止采样现有值猜 UUID/CUID；缺少受支持约束时直接阻断 Quick Add，
    不能退化为用户手填。草稿输入为 `omit | null | value(text) | bound(value)`；程序 ID 在确认取消和写入失败后
-   保持稳定，只有丢弃整个草稿才重新生成。校验错误跳到准确字段，`^Space` 循环 boolean/enum。
+   保持稳定，只有丢弃整个草稿才重新生成。校验错误跳到准确字段。声明枚举的 user 列不接受自由文本：
+    `⏎` 打开 `enumValues` 值选择器（同一 `filteredEnumChoices` 纯函数同时驱动索引钳制与渲染；大小写不敏感
+    边打边过滤 + `↑/↓` 高亮 + `⏎` 回填为 value 文本 + `esc` 保留原值），`^Space` 保留为表单上的单键循环，
+    布尔列只用 `^Space`。选择器是嵌在 `rowInsert` 草稿内的瞬态 `picker` 状态，随表单一同取消/重置。
 6. Quick Add 与 Ask AI 共用一个可搜索、可分页的父记录选择器。显示字段只用于人类识别（优先 name/title/
    label/username/email/code 并排除 password/token/secret 等）；真正写入只绑定声明外键的目标列，组合键按位置
    成组回填，绝不让用户手填裸 ID。
@@ -49,5 +52,6 @@
 
 - AI 负责高表达力 SQL，Quick Add 负责离线、确定性的单行写入；两条路径不互相伪装，也不重复 provider。
 - adapter、AI prompt 和 UI 共享数据库声明的插入事实；ID 格式来自字段约束，默认值/生成列不再靠命名或历史值猜测。
-- 参数化 Quick Add 保留默认值、NULL 与空字符串的区别；程序 ID 与外键不再交给用户猜。AI write 在缺少
+- 参数化 Quick Add 保留默认值、NULL 与空字符串的区别；程序 ID 与外键不再交给用户猜。同样地，枚举列的值域
+  由选择器锁定——非法枚举值没有产生路径，MySQL 非严格模式静默写 `''` 的错误类别被消除。AI write 在缺少
   父记录时先澄清，最终仍只进入编辑器，必须由用户审阅与执行。

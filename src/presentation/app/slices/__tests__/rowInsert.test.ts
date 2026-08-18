@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { insertPatch, type RowInsertDraft } from '../rowInsert.ts';
+import {
+  filteredEnumChoices,
+  insertPatch,
+  type RowInsertDraft,
+} from '../rowInsert.ts';
 import type { ColumnDef } from '../../../../domain/datasource/schema.ts';
 
 const column = (name: string, overrides: Partial<ColumnDef> = {}): ColumnDef => ({
@@ -76,4 +80,12 @@ test('insertPatch rejects an omitted required field at its exact index', () => {
       { kind: 'omit' },
     ),
   ]))).toEqual({ ok: false, error: 'name is required', index: 1 });
+});
+
+test('filteredEnumChoices matches case-insensitively and keeps declaration order', () => {
+  const values = ['in_progress', 'In_Progress-2', 'completed', ''];
+  expect(filteredEnumChoices(values, '')).toEqual(values); // empty and blank = no filter
+  expect(filteredEnumChoices(values, '   ')).toEqual(values);
+  expect(filteredEnumChoices(values, 'progress')).toEqual(['in_progress', 'In_Progress-2']);
+  expect(filteredEnumChoices(values, 'NOP')).toEqual([]);
 });

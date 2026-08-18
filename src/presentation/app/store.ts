@@ -296,7 +296,8 @@ export interface AppState {
   activeId: string | null;
   /** New-connection form draft, or null when not editing one. */
   connForm: ConnForm | null;
-  /** Relational row-insert draft, or null outside the insert overlay. */
+  /** Relational row-insert draft, or null outside the insert overlay. Its
+   *  declared-enum fields may carry an open value picker (`picker`). */
   rowInsert: RowInsertDraft | null;
   /** Shared parent-record selector, opened by Quick Add or Ask AI. */
   referencePicker: ReferencePickerState | null;
@@ -574,10 +575,21 @@ export interface AppState {
   setInsertFieldValue: (index: number, value: string) => void;
   setInsertFieldKind: (kind: 'omit' | 'null' | 'value') => void;
   cycleInsertChoice: () => void;
-  /** Enter on a user field reviews the draft; on a declared FK it opens the
-   * parent-record selector instead of accepting a raw identifier. */
+  /** ⏎ on a user field reviews the draft; on a declared FK it opens the
+   *  parent-record selector; on a declared enum column it opens the value
+   *  picker instead of accepting raw text. */
   activateInsertField: () => Promise<void>;
   applyInsertReference: (fieldIndex: number, choice: ReferenceChoice) => void;
+  /** ↑/↓ in the enum-value picker, clamped to the filtered values. */
+  moveEnumPicker: (delta: number) => void;
+  /** Highlight a picker row directly (mouse). */
+  selectEnumPicker: (index: number) => void;
+  /** Filter the picker's declared values as typed (empty shows all). */
+  setEnumPickerQuery: (query: string) => void;
+  /** ⏎ in the picker: bind the highlighted value into its field and return. */
+  applyEnumPick: () => void;
+  /** esc in the picker: keep the field's previous input and return to the form. */
+  cancelEnumPicker: () => void;
   openReferencePicker: (owner: ReferencePickerOwner, relation: Relation) => Promise<void>;
   moveReferencePicker: (delta: number) => void;
   selectReferencePicker: (index: number) => void;

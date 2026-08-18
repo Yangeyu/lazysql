@@ -1,12 +1,20 @@
 /** Relational row-insert overlay. Each field keeps an explicit omit/NULL/value
- * state; only the focused value is a live native input, so cursor editing stays
- * with OpenTUI while the draft remains durable across field navigation. */
+ * state; only the focused user field is a live native input, so cursor editing
+ * stays with OpenTUI while the draft remains durable across field navigation.
+ * Declared enum columns are the exception: their value set is closed, so the
+ * field shows its value and `⏎` opens a picker instead of accepting free text. */
 
 import React from 'react';
 import { TextAttributes } from '@opentui/core';
 import stringWidth from 'string-width';
-import type { RowInsertDraft } from '../app/slices/rowInsert.ts';
-import { insertBehaviorOf } from '../../domain/datasource/schema.ts';
+import type {
+  InsertFieldDraft,
+  RowInsertDraft,
+} from '../app/slices/rowInsert.ts';
+import {
+  insertBehaviorOf,
+  type InsertBehavior,
+} from '../../domain/datasource/schema.ts';
 import { Overlay } from './Overlay.tsx';
 import { truncateByWidth } from './wrapText.ts';
 import { INPUT_CURSOR, theme } from '../theme/theme.ts';
@@ -20,6 +28,61 @@ interface Props {
   readonly onFieldSelect: (index: number) => void;
   readonly onSubmit: () => void;
 }
+
+const isEnumField = (field: InsertFieldDraft): boolean =>
+  field.source.kind === 'user' && (field.column.enumValues?.length ?? 0) > 0;
+
+/** The short kind tag shown between the label and the value. */
+const fieldTag = (field: InsertFieldDraft, behavior: InsertBehavior): string => {
+  const { input } = field;
+  if (input.kind === 'null') return 'NULL';
+  if (field.source.kind === 'program') return 'auto ID';
+  if (field.source.kind === 'reference') {
+    return input.kind === 'bound' ? 'reference' : `choose ${field.source.relation.to.name}`;
+  }
+  if (field.source.kind === 'database') return behavior.kind;
+  if (input.kind === 'value') return 'value';
+  if (behavior.kind === 'required') return 'required';
+  if (behavior.kind === 'nullable') return 'omit→NULL';
+  return behavior.kind;
+};
+
+/** What an empty field shows: the database's own plan where known, else the
+ *  expected interaction for the field's source. */
+const fieldPlaceholder = (
+  field: InsertFieldDraft,
+  behavior: InsertBehavior,
+): string => {
+  const { input } = field;
+  const expression = 'expression' in behavior ? behavior.expression : undefined;
+  if (field.source.kind === 'program') return '<generated once for this draft>';
+  if (field.source.kind === 'reference') {
+    return behavior.kind === 'required'
+      ? `<Enter: choose ${field.source.relation.to.name}>`
+      : `<optional ${field.source.relation.to.name}>`;
+  }
+  if (field.source.kind === 'database') {
+    return `<${behavior.kind}${expression ? `: ${expression}` : ''}>`;
+  }
+  if (isEnumField(field)) {
+    if (input.kind === 'omit') {
+      if (behavior.kind === 'default') {
+        return `<default${behavior.expression ? `: ${behavior.expression}` : ''}>`;
+      }
+      return behavior.kind === 'required' ? '<⏎ choose>' : '<omitted → NULL>';
+    }
+    if (input.kind === 'null') return 'NULL';
+    return '<⏎ choose>';
+  }
+  if (input.kind === 'omit') {
+    if (behavior.kind === 'required') return '<required value>';
+    if (behavior.kind === 'default') {
+      return `<default${expression ? `: ${expression}` : ''}>`;
+    }
+    return '<omitted → NULL>';
+  }
+  return input.kind === 'null' ? 'NULL' : '<empty string>';
+};
 
 const RowInsertFormImpl = ({
   draft,
@@ -47,10 +110,9 @@ const RowInsertFormImpl = ({
   const labelWidth = Math.min(26, desiredLabelWidth, labelLimit);
   const valueWidth = Math.max(1, innerWidth - labelWidth - tagWidth);
   const active = draft.fields[draft.index];
-  const hasChoices = Boolean(
-    active?.source.kind === 'user' &&
-    (active.column.enumValues?.length || active.column.valueKind === 'boolean'),
-  );
+  const activeEnum = active != null && isEnumField(active);
+  const booleanChoice =
+    active?.source.kind === 'user' && active.column.valueKind === 'boolean';
   const progress = draft.fields.length > 0
     ? `${Math.min(draft.index + 1, draft.fields.length)}/${draft.fields.length}`
     : '0/0';
@@ -73,48 +135,17 @@ const RowInsertFormImpl = ({
           const index = top + visibleIndex;
           const { input, column } = field;
           const behavior = insertBehaviorOf(column);
-          const expression = 'expression' in behavior ? behavior.expression : undefined;
           const navigable = field.source.kind === 'user' || field.source.kind === 'reference';
-          const textEditable = field.source.kind === 'user';
+          const enumField = isEnumField(field);
+          const textEditable = field.source.kind === 'user' && !enumField;
           const focused = navigable && index === draft.index;
-          const tag = input.kind === 'null'
-            ? 'NULL'
-            : field.source.kind === 'program'
-              ? 'auto ID'
-              : field.source.kind === 'reference'
-                ? input.kind === 'bound' ? 'reference' : `choose ${field.source.relation.to.name}`
-                : field.source.kind === 'database'
-                  ? behavior.kind
-                  : input.kind === 'value'
-                    ? 'value'
-                    : behavior.kind === 'required'
-                      ? 'required'
-                      : behavior.kind === 'nullable'
-                        ? 'omit→NULL'
-                        : behavior.kind;
           const value = input.kind === 'value'
             ? input.text
             : input.kind === 'bound'
               ? field.display ?? String(input.value)
               : '';
-          const placeholder =
-            field.source.kind === 'program'
-              ? '<generated once for this draft>'
-              : field.source.kind === 'reference'
-                ? behavior.kind === 'required'
-                  ? `<Enter: choose ${field.source.relation.to.name}>`
-                  : `<optional ${field.source.relation.to.name}>`
-              : field.source.kind === 'database'
-                ? `<${behavior.kind}${expression ? `: ${expression}` : ''}>`
-              : input.kind === 'omit'
-                ? behavior.kind === 'required'
-                  ? '<required value>'
-                  : behavior.kind === 'default'
-                    ? `<default${behavior.expression ? `: ${behavior.expression}` : ''}>`
-                    : '<omitted → NULL>'
-              : input.kind === 'null'
-                ? 'NULL'
-                : '<empty string>';
+          const tag = fieldTag(field, behavior);
+          const placeholder = fieldPlaceholder(field, behavior);
           return (
             <box
               key={column.name}
@@ -177,7 +208,9 @@ const RowInsertFormImpl = ({
             ? `⚠ ${draft.error}`
             : active?.source.kind === 'reference'
               ? `${progress} · Enter choose ${active.source.relation.to.name} · ^D omit · ^N NULL`
-              : `${progress} · type=value · ^D omit · ^N NULL${hasChoices ? ' · ^Space choice' : ''}`,
+              : activeEnum
+                ? `${progress} · ⏎ choose value · ^Space cycle · ^D omit · ^N NULL`
+                : `${progress} · type=value · ^D omit · ^N NULL${booleanChoice ? ' · ^Space choice' : ''}`,
           innerWidth,
         )}
       </text>

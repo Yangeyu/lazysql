@@ -281,7 +281,7 @@ LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链�
 - 左：连接/库/Schema/表的树（Sidebar）。
 - 右上：可展开/收起的 QueryEditor；右下：共享 DataGrid / DDL 结果表面。
 - 底：状态栏 + 命令栏。
-- 叠加层：连接配置、Quick Add、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
+- 叠加层：连接配置、Quick Add（含父记录与枚举值选择器）、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
 
 ### 6.2 键位表：描述 + 行为的唯一真相（详见 ADR 0007）
 
@@ -328,7 +328,11 @@ AI 生成的 INSERT 经 `^G → SqlGenerator → SQL editor` 主路径供用户�
 program 通过 `IdGenerator` 按 adapter 从字段类型/长度投影出的 `idGeneration` 约束为 required 单列 PK 生成一次；
 随机文本约束显式携带长度与允许字符集，生成器不内置业务 ID 格式，
 reference 只接受选择器的 bound value，user 才接收业务文本；无法声明安全 ID 格式时阻断 Quick Add，绝不退回
-裸 ID 输入。输入判别联合为 `omit | null | value(text) | bound(value)`。错误定位到字段。
+裸 ID 输入。user 字段中声明枚举的列不接受自由文本：`⏎` 打开其 `enumValues` 的值选择器（同一
+`filteredEnumChoices` 纯函数同时驱动索引钳制与渲染，二者永不漂移；大小写不敏感的边打边过滤 + `↑/↓`
+高亮 + `⏎` 回填为 value 文本 + `esc` 保留原值），`^Space` 保留为表单上的单键循环，布尔列只用 `^Space`。
+选择器是嵌在 `rowInsert` 草稿内的瞬态状态（`picker`），随草稿一起取消/重置，无需平行清理点。
+输入判别联合为 `omit | null | value(text) | bound(value)`。错误定位到字段。
 `i` 只在 table 且具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 时出现；取消/失败
 保留草稿，成功后才刷新 browse。详见 ADR 0021。
 异步 DB/LLM 操作通过判别后的 mode 与 activity 状态驱动 UI，**用 `AbortController` 贯穿取消**；

@@ -246,3 +246,129 @@ test('Quick Add generates one stable program ID and binds a selected parent key'
   expect(store.getState().error?.message).toContain('declares no supported ID format');
   expect(generate).toHaveBeenCalledTimes(1);
 });
+
+test('a declared enum column picks its value instead of accepting free text', async () => {
+  const tasks = { name: 'tasks', kind: 'table' as const };
+  const tasksSchema = {
+    ref: tasks,
+    detail: [{
+      kind: 'columns' as const,
+      columns: [
+        {
+          name: 'id',
+          dataType: 'integer',
+          nullable: false,
+          isPrimaryKey: true,
+          insertBehavior: { kind: 'default' as const, expression: 'identity' },
+        },
+        {
+          name: 'status',
+          dataType: 'enum',
+          nullable: false,
+          isPrimaryKey: false,
+          insertBehavior: { kind: 'required' as const },
+          enumValues: ['draft', 'live', 'archived'],
+        },
+        {
+          name: 'flag',
+          dataType: 'boolean',
+          nullable: false,
+          isPrimaryKey: false,
+          insertBehavior: { kind: 'required' as const },
+          valueKind: 'boolean' as const,
+        },
+      ],
+    }],
+  };
+  let previewed: readonly { readonly column: string; readonly value: unknown }[] = [];
+  const source = {
+    id: 'insert-test',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([
+      Capability.Query,
+      Capability.SchemaIntrospect,
+      Capability.Browse,
+      Capability.RowEdit,
+    ]),
+    execute: async () => ({ shape: 'tabular' as const, columns: [], rows: [], truncated: false }),
+    introspect: async () => ({ objects: [tasks] }),
+    describe: async () => tasksSchema,
+    browse: async () => ({ shape: 'tabular' as const, columns: [], rows: [], truncated: false }),
+    count: async () => 0,
+    insert: async () => ({ affected: 1 }),
+    update: async () => ({ affected: 1 }),
+    delete: async () => ({ affected: 1 }),
+    previewInsert: (_target: typeof tasks, patch: typeof previewed) => {
+      previewed = patch;
+      return 'INSERT preview';
+    },
+    previewUpdate: () => 'UPDATE',
+    previewDelete: () => 'DELETE',
+  } as unknown as DataSource & RowEditable & EditPreviewable;
+  const service: ConnectionService = {
+    list: async () => [profile],
+    open: async () => ok(source),
+    save: async () => {},
+    remove: async () => {},
+  };
+  const store = createAppStore({ connectionService: service, initial: profile });
+  await store.getState().init();
+  store.setState({ current: tasks, structure: tasksSchema, surface: 'browse' });
+
+  store.getState().beginInsert();
+  expect(store.getState().rowInsert?.index).toBe(1); // first required field: status
+  expect(store.getState().rowInsert?.picker).toBeNull();
+
+  // ^Space still cycles the enum on the form itself.
+  store.getState().cycleInsertChoice();
+  expect(store.getState().rowInsert?.fields[1]?.input).toEqual({ kind: 'value', text: 'draft' });
+
+  // ⏎ opens the picker preselected on the current value — no confirm staged.
+  await store.getState().activateInsertField();
+  expect(store.getState().pending).toBeNull();
+  expect(store.getState().rowInsert?.picker).toEqual({ fieldIndex: 1, query: '', index: 0 });
+
+  store.getState().moveEnumPicker(1);
+  expect(store.getState().rowInsert?.picker?.index).toBe(1);
+  store.getState().setEnumPickerQuery('ARC'); // case-insensitive filter, resets the highlight
+  expect(store.getState().rowInsert?.picker).toEqual({ fieldIndex: 1, query: 'ARC', index: 0 });
+  store.getState().applyEnumPick();
+  expect(store.getState().rowInsert?.fields[1]?.input).toEqual({ kind: 'value', text: 'archived' });
+  expect(store.getState().rowInsert?.picker).toBeNull();
+
+  // Re-opening preselects the bound value; esc keeps it.
+  await store.getState().activateInsertField();
+  expect(store.getState().rowInsert?.picker?.index).toBe(2);
+  store.getState().cancelEnumPicker();
+  expect(store.getState().rowInsert?.fields[1]?.input).toEqual({ kind: 'value', text: 'archived' });
+  expect(store.getState().rowInsert?.picker).toBeNull();
+
+  // A filter matching nothing has nothing to choose — the field stays untouched
+  // and the picker stays open (esc is the way back).
+  await store.getState().activateInsertField();
+  store.getState().setEnumPickerQuery('nope');
+  store.getState().applyEnumPick();
+  expect(store.getState().rowInsert?.fields[1]?.input).toEqual({ kind: 'value', text: 'archived' });
+  expect(store.getState().rowInsert?.picker?.query).toBe('nope');
+  store.getState().cancelEnumPicker();
+
+  // The boolean column stays a typed field; ⏎ reviews the INSERT.
+  store.getState().moveInsertField(1);
+  store.getState().setInsertFieldValue(2, 'true');
+  store.getState().submitInsert();
+  expect(previewed).toEqual([
+    { column: 'status', value: 'archived' },
+    { column: 'flag', value: true },
+  ]);
+
+  // Discarding the draft while the picker is open kills both.
+  store.getState().cancelPending();
+  store.getState().moveInsertField(-1);
+  await store.getState().activateInsertField();
+  expect(store.getState().rowInsert?.picker).not.toBeNull();
+  store.getState().cancelInsert();
+  expect(store.getState().rowInsert).toBeNull();
+  expect(store.getState().mode).toBe('normal');
+});

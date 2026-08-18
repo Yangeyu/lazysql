@@ -15,6 +15,7 @@
 
 import type { KeyEvent } from '@opentui/core';
 import type { AppState, Focus, Mode, SurfaceKind, MainTab } from '../app/store.ts';
+import type { EnumPickerState } from '../app/slices/rowInsert.ts';
 import { errorDialogShowing } from '../app/appError.ts';
 import { printableChar } from '../input/keys.ts';
 import { formatCellValue } from '../components/cellFormat.ts';
@@ -29,6 +30,7 @@ export type KeyContext =
   | 'treeFilter'
   | 'confirm'
   | 'rowInsert'
+  | 'enumPick'
   | 'referencePicker'
   | 'referenceSearch'
   | 'connform'
@@ -98,6 +100,7 @@ export interface ContextInput {
   readonly surface: SurfaceKind;
   readonly mainTab: MainTab;
   readonly referencePicker?: { readonly phase: 'list' | 'search' } | null;
+  readonly rowInsert?: { readonly picker?: EnumPickerState | null } | null;
 }
 
 /**
@@ -116,6 +119,7 @@ export const deriveContext = (s: ContextInput): KeyContext => {
     return 'referenceSearch';
   }
   if (s.referencePicker) return 'referencePicker';
+  if (s.rowInsert?.picker) return 'enumPick';
   if (s.mode === 'rowInsert') return 'rowInsert';
   if (s.cellView) return s.cellView.mode === 'edit' ? 'cellEdit' : 'cell';
   if (s.mode === 'connform') return 'connform';
@@ -359,8 +363,20 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '^N', hint: 'null', desc: 'Insert an explicit NULL for the field', match: ['^n'], consume: true, run: (s) => s.setInsertFieldKind('null') },
       { keys: '^E', hint: 'empty', desc: 'Insert an explicit empty string for the field', match: ['^e'], consume: true, run: (s) => s.setInsertFieldKind('value') },
       { keys: '^Space', hint: 'choice', desc: 'Cycle a boolean or enum value', match: ['^space'], consume: true, run: (s) => s.cycleInsertChoice() },
-      { keys: '⏎', hint: 'choose/review', desc: 'Choose a parent row for a reference; otherwise review the exact INSERT', match: ['return'], consume: true, primary: true, run: (s) => void s.activateInsertField() },
+      { keys: '⏎', hint: 'choose/review', desc: 'Choose a parent row for a reference, a declared enum value, or review the exact INSERT', match: ['return'], consume: true, primary: true, run: (s) => void s.activateInsertField() },
       { keys: 'esc', hint: 'cancel', footer: 'esc cancel insert', desc: 'Discard the insert draft', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelInsert() },
+    ],
+  },
+  enumPick: {
+    title: 'Choose enum value',
+    // The filter input is always focused here: ONLY named keys are bound — a
+    // letter binding would swallow that letter from the filter, so `j`/`k`
+    // deliberately stay literal (cf. referenceSearch).
+    bindings: [
+      { keys: '↑/↓', hint: 'value', desc: 'Move between matching values', match: ['up'], consume: true, run: (s) => s.moveEnumPicker(-1) },
+      { keys: '↑/↓', hint: 'value', desc: 'Move between matching values', match: ['down'], consume: true, run: (s) => s.moveEnumPicker(1) },
+      { keys: '⏎', hint: 'choose', desc: 'Use the highlighted value and return to the fields', match: ['return'], consume: true, primary: true, run: (s) => s.applyEnumPick() },
+      { keys: 'esc', hint: 'back', footer: 'esc back to fields', desc: 'Keep the previous value and return to the fields', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelEnumPicker() },
     ],
   },
   referencePicker: {

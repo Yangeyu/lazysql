@@ -35,6 +35,12 @@ test('the shared reference selector owns keys for both list and search phases', 
   expect(deriveContext({ ...base, referencePicker: { phase: 'search' } })).toBe('referenceSearch');
 });
 
+test('an open enum picker ranks above the row-insert form it grew out of', () => {
+  const picker = { fieldIndex: 0, query: '', index: 0 };
+  expect(deriveContext({ ...base, mode: 'rowInsert', rowInsert: { picker } })).toBe('enumPick');
+  expect(deriveContext({ ...base, mode: 'rowInsert' })).toBe('rowInsert');
+});
+
 test('deriveContext falls back to plain pane focus', () => {
   expect(deriveContext({ ...base, focus: 'editor' })).toBe('editor');
   expect(deriveContext({ ...base, focus: 'sidebar' })).toBe('sidebar');
@@ -214,6 +220,46 @@ test('dispatchKey: the parent selector chooses rows and escape returns to its ow
 
   expect(chooseReference).toHaveBeenCalledTimes(1);
   expect(cancelReferencePicker).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: the enum picker moves, chooses, and escapes back to the form', () => {
+  const moveEnumPicker = mock((_delta: number) => {});
+  const applyEnumPick = mock(() => {});
+  const cancelEnumPicker = mock(() => {});
+  const s = stub({
+    mode: 'rowInsert',
+    rowInsert: { picker: { fieldIndex: 0, query: '', index: 0 } } as AppState['rowInsert'],
+    moveEnumPicker,
+    applyEnumPick,
+    cancelEnumPicker,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'up' }), env());
+  dispatchKey(s, key({ name: 'down' }), env());
+  dispatchKey(s, key({ name: 'return' }), env());
+  dispatchKey(s, key({ name: 'escape' }), env());
+
+  expect(moveEnumPicker).toHaveBeenNthCalledWith(1, -1);
+  expect(moveEnumPicker).toHaveBeenNthCalledWith(2, 1);
+  expect(applyEnumPick).toHaveBeenCalledTimes(1);
+  expect(cancelEnumPicker).toHaveBeenCalledTimes(1);
+
+  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  expect(footerHints('enumPick', flags)).toContain('⏎ choose');
+});
+
+test('dispatchKey: the enum picker keeps letters literal so the filter can type them', () => {
+  const moveEnumPicker = mock((_delta: number) => {});
+  const s = stub({
+    mode: 'rowInsert',
+    rowInsert: { picker: { fieldIndex: 0, query: '', index: 0 } } as AppState['rowInsert'],
+    moveEnumPicker,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'k', sequence: 'k' }), env());
+  dispatchKey(s, key({ name: 'j', sequence: 'j' }), env());
+
+  expect(moveEnumPicker).not.toHaveBeenCalled();
 });
 
 test('F1 opens action search even while a text context owns ordinary keys', () => {

@@ -19,6 +19,7 @@ import { CellView } from '../components/CellView.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { ActionPalette } from '../components/ActionPalette.tsx';
 import { RowInsertForm } from '../components/RowInsertForm.tsx';
+import { EnumPicker } from '../components/EnumPicker.tsx';
 import { ReferencePicker } from '../components/ReferencePicker.tsx';
 import {
   actionEntries,
@@ -199,7 +200,7 @@ export const App = ({ clipboard }: AppProps) => {
     }),
     [queryable, nlAvailable, insertable, current, error, surface, filterReturnPoint, queryFailure],
   );
-  const context = deriveContext({ cellView, mode, focus, surface, mainTab, referencePicker });
+  const context = deriveContext({ cellView, mode, focus, surface, mainTab, referencePicker, rowInsert });
   const actions = useMemo(
     () => actionPalette ? actionEntries(context, flags, actionPalette.query) : [],
     [actionPalette, context, flags],
@@ -371,6 +372,17 @@ export const App = ({ clipboard }: AppProps) => {
       onSearch={() => store.getState().applyReferenceSearch()}
       onSelect={(index) => store.getState().selectReferencePicker(index)}
       onChoose={() => store.getState().chooseReference()}
+    />
+  ) : rowInsert?.picker ? (
+    <EnumPicker
+      draft={rowInsert}
+      picker={rowInsert.picker}
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onQuery={(query) => store.getState().setEnumPickerQuery(query)}
+      onSelect={(index) => store.getState().selectEnumPicker(index)}
+      onChoose={() => store.getState().applyEnumPick()}
     />
   ) : rowInsert ? (
     <RowInsertForm

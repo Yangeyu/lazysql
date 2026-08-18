@@ -172,10 +172,10 @@ For ordinary natural-language inserts, press `^G` and describe the change; the g
 | `^N` | Insert an explicit `NULL` |
 | `^E` | Insert an explicit empty string |
 | `^Space` | Cycle a declared boolean or enum choice |
-| `⏎` | Choose a parent row for a reference field; otherwise validate and review the exact `INSERT` |
+| `⏎` | Choose a parent row for a reference field, or a declared enum value; otherwise validate and review the exact `INSERT` |
 | `esc` | Discard the insert draft |
 
-Database default/generated fields are omitted and skipped. A required single-column primary ID is generated once by the program from the adapter-declared field constraint (UUID or bounded opaque text today); the text constraint carries both its length and allowed alphabet, rather than hiding one hard-coded ID format inside the generator. The ID is never shown as a user input and stays stable through review cancellation and database failures. If no safe format can be declared, Quick Add stops instead of falling back to a raw ID field. Declared foreign keys open the parent-row picker and are never generated. User-owned business fields remain ordinary inputs, and validation jumps to the exact field. It is currently enabled for SQL tables; MongoDB/Redis remain gated until their typed-value input contract can preserve BSON/Redis value kinds safely.
+Database default/generated fields are omitted and skipped. A required single-column primary ID is generated once by the program from the adapter-declared field constraint (UUID or bounded opaque text today); the text constraint carries both its length and allowed alphabet, rather than hiding one hard-coded ID format inside the generator. The ID is never shown as a user input and stays stable through review cancellation and database failures. If no safe format can be declared, Quick Add stops instead of falling back to a raw ID field. Declared foreign keys open the parent-row picker and are never generated. Declared enum columns (Postgres enum types, MySQL `ENUM(...)`) never take free text either — `⏎` picks from their declared values, so an invalid value has no path to the database (MySQL's lenient mode would otherwise silently store `''`). Validation jumps to the exact field. It is currently enabled for SQL tables; MongoDB/Redis remain gated until their typed-value input contract can preserve BSON/Redis value kinds safely.
 
 **Parent-row picker (Quick Add or Ask AI clarification)**
 
@@ -186,6 +186,15 @@ Database default/generated fields are omitted and skipped. A required single-col
 | `n` / `p` | Next / previous page |
 | `⏎` | Bind the selected row's declared key |
 | `esc` | Return without choosing (or cancel search first) |
+
+**Enum-value picker (Quick Add)**
+
+| Key | Action |
+|----|------|
+| (typing) | Filter the declared values live (case-insensitive substring — every letter goes to the filter) |
+| `↑` / `↓` | Move between matching values |
+| `⏎` | Use the highlighted value — back to the fields |
+| `esc` | Keep the previous value — back to the fields |
 
 **DDL / structure tab**
 

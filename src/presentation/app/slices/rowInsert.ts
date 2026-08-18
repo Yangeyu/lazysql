@@ -1,6 +1,9 @@
 /** Quick Add state and actions. The draft distinguishes omitted fields,
  * explicit NULL, and concrete text so database omission semantics and empty
- * strings never collapse into the same UI value. */
+ * strings never collapse into the same UI value. Declared enum columns close
+ * their value set: `activateInsertField` opens a picker over the column's
+ * `enumValues` instead of accepting free text, so an invalid value has no
+ * production path (MySQL's non-strict mode silently writes '' otherwise). */
 
 import type { StoreApi } from 'zustand/vanilla';
 import {
@@ -42,7 +45,33 @@ export interface RowInsertDraft {
   readonly fields: readonly InsertFieldDraft[];
   readonly index: number;
   readonly error: string | null;
+  /** Open enum-value picker over one field, or null while the form is active.
+   *  Nested in the draft so `cancelInsert` and connection resets discard it
+   *  with the form; optional keeps older draft literals (tests) valid. */
+  readonly picker?: EnumPickerState | null;
 }
+
+/** Transient enum-value selector for one declared-enum field of the draft. */
+export interface EnumPickerState {
+  readonly fieldIndex: number;
+  /** Live filter over the column's declared values; empty shows them all. */
+  readonly query: string;
+  /** Highlighted row within the FILTERED values. */
+  readonly index: number;
+}
+
+/** Case-insensitive substring match over declared enum values — the single
+ *  definition of which rows the picker shows, shared by the slice (clamping and
+ *  apply) and the component (rendering) so the index can never disagree. */
+export const filteredEnumChoices = (
+  values: readonly string[],
+  query: string,
+): readonly string[] => {
+  const needle = query.trim().toLowerCase();
+  return needle === ''
+    ? values
+    : values.filter((value) => value.toLowerCase().includes(needle));
+};
 
 type PatchResult =
   | { readonly ok: true; readonly value: RowPatch }
@@ -123,6 +152,11 @@ export type RowInsertActions = Pick<
   | 'cycleInsertChoice'
   | 'activateInsertField'
   | 'applyInsertReference'
+  | 'moveEnumPicker'
+  | 'selectEnumPicker'
+  | 'setEnumPickerQuery'
+  | 'applyEnumPick'
+  | 'cancelEnumPicker'
   | 'submitInsert'
 >;
 
@@ -137,6 +171,11 @@ export const createRowInsertSlice = ({
 
   const isTextEditable = (field: InsertFieldDraft): boolean =>
     field.source.kind === 'user';
+
+  /** Declared enum columns of user-owned fields choose from their value set
+   *  instead of accepting text (references/database fields never reach it). */
+  const isEnumField = (field: InsertFieldDraft): boolean =>
+    field.source.kind === 'user' && (field.column.enumValues?.length ?? 0) > 0;
 
   const preferredIndex = (fields: readonly InsertFieldDraft[]): number => {
     const required = fields.findIndex(
@@ -160,6 +199,23 @@ export const createRowInsertSlice = ({
         error: null,
       },
     });
+  };
+
+  /** Clamp a highlight request against the FILTERED values — move and mouse
+   *  selection share the one rule for what index is legal. */
+  const pickerIndex = (draft: RowInsertDraft, index: number): RowInsertDraft | null => {
+    const { picker } = draft;
+    const field = picker ? draft.fields[picker.fieldIndex] : null;
+    if (!picker || !field) return null;
+    const count = filteredEnumChoices(field.column.enumValues ?? [], picker.query).length;
+    if (count === 0) return null;
+    return {
+      ...draft,
+      picker: {
+        ...picker,
+        index: Math.max(0, Math.min(count - 1, index)),
+      },
+    };
   };
 
   return {
@@ -214,6 +270,7 @@ export const createRowInsertSlice = ({
           fields,
           index: preferredIndex(fields),
           error: null,
+          picker: null,
         },
         error: null,
         notice: null,
@@ -298,8 +355,80 @@ export const createRowInsertSlice = ({
           { kind: 'rowInsert', fieldIndex: draft.index },
           field.source.relation,
         );
+      } else if (field && isEnumField(field)) {
+        // Preselect the field's current value so re-opening lands where it was.
+        const current = field.input.kind === 'value'
+          ? field.column.enumValues?.indexOf(field.input.text) ?? -1
+          : -1;
+        set({
+          rowInsert: {
+            ...draft,
+            picker: {
+              fieldIndex: draft.index,
+              query: '',
+              index: Math.max(0, current),
+            },
+          },
+        });
       } else get().submitInsert();
     },
+
+    moveEnumPicker: (delta) =>
+      set((state) => {
+        const draft = state.rowInsert;
+        const picker = draft?.picker;
+        if (!draft || !picker) return {};
+        const next = pickerIndex(draft, picker.index + delta);
+        return next ? { rowInsert: next } : {};
+      }),
+
+    selectEnumPicker: (index) =>
+      set((state) => {
+        const draft = state.rowInsert;
+        if (!draft?.picker) return {};
+        const next = pickerIndex(draft, index);
+        return next ? { rowInsert: next } : {};
+      }),
+
+    setEnumPickerQuery: (query) =>
+      set((state) => {
+        const draft = state.rowInsert;
+        if (!draft?.picker) return {};
+        return {
+          rowInsert: { ...draft, picker: { ...draft.picker, query, index: 0 } },
+        };
+      }),
+
+    applyEnumPick: () => {
+      const draft = get().rowInsert;
+      const picker = draft?.picker;
+      const field = picker && draft ? draft.fields[picker.fieldIndex] : null;
+      if (!draft || !picker || !field) return;
+      const value = filteredEnumChoices(
+        field.column.enumValues ?? [],
+        picker.query,
+      )[picker.index];
+      if (value === undefined) return;
+      set({
+        rowInsert: {
+          ...draft,
+          picker: null,
+          error: null,
+          fields: draft.fields.map((entry, index) =>
+            index === picker.fieldIndex
+              ? { ...entry, input: { kind: 'value' as const, text: value } }
+              : entry,
+          ),
+        },
+      });
+    },
+
+    cancelEnumPicker: () =>
+      set((state) => {
+        const draft = state.rowInsert;
+        if (!draft?.picker) return {};
+        return { rowInsert: { ...draft, picker: null } };
+      }),
 
     applyInsertReference: (fieldIndex, choice: ReferenceChoice) => {
       const draft = get().rowInsert;

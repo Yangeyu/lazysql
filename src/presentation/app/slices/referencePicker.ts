@@ -4,7 +4,7 @@
 
 import type { StoreApi } from 'zustand/vanilla';
 import { asIntrospectable, type DataSource } from '../../../domain/datasource/DataSource.ts';
-import type { CellValue } from '../../../domain/datasource/ResultSet.ts';
+import type { CellValue, ResultSet } from '../../../domain/datasource/ResultSet.ts';
 import { columnsOf, type ColumnDef, type Relation } from '../../../domain/datasource/schema.ts';
 import { firstPage, type Filter, type Page } from '../../../domain/query/Query.ts';
 import { browseTable } from '../../../application/usecases/BrowseTable.ts';
@@ -30,10 +30,11 @@ export type ReferencePickerActions = Pick<
   | 'chooseReference'
 >;
 
-const labelColumns = (
-  columns: readonly ColumnDef[],
-  relation: Relation,
-): readonly string[] => {
+/** The parent columns a picker row shows AFTER its declared key: recognizable
+ *  human text for choosing between otherwise opaque IDs. Sensitive-looking
+ *  columns are never used as labels. Empty when none resolve — the row then
+ *  shows the key alone. */
+const labelColumns = (columns: readonly ColumnDef[]): readonly string[] => {
   const safe = columns.filter((column) =>
     !/(password|token|secret|hash|credential)/i.test(column.name),
   );
@@ -42,7 +43,7 @@ const labelColumns = (
     const column = safe.find((candidate) => candidate.name.toLowerCase() === name);
     return column ? [column.name] : [];
   });
-  return [...new Set([...resolved, ...relation.refColumns])].slice(0, 2);
+  return [...new Set(resolved)].slice(0, 2);
 };
 
 const pickerFilter = (picker: ReferencePickerState): Filter | null =>
@@ -55,6 +56,47 @@ const pickerFilter = (picker: ReferencePickerState): Filter | null =>
           value: picker.appliedQuery,
         }],
       };
+
+/** Index of the row whose declared key equals the bound values, or -1. */
+const matchIndexOf = (
+  rows: ResultSet,
+  relation: Relation,
+  preselect: readonly CellValue[] | null,
+): number => {
+  if (!preselect || preselect.length === 0) return -1;
+  return rows.rows.findIndex((row) =>
+    relation.refColumns.every((column, index) => {
+      const columnIndex = rows.columns.findIndex((candidate) => candidate.name === column);
+      return columnIndex >= 0 &&
+        String(row[columnIndex] ?? '') === String(preselect[index] ?? '');
+    }),
+  );
+};
+
+/** Offset of the page holding the bound row, deduced from its position in
+ *  stable-key order (rows at or before the key ÷ page length). The LIST is
+ *  never narrowed — this only decides which page to open. Null when the
+ *  position can't be established (composite keys, failed count, row gone). */
+const locatePageOffset = async (
+  source: DataSource,
+  relation: Relation,
+  preselect: readonly CellValue[],
+  limit: number,
+): Promise<number | null> => {
+  const column = relation.refColumns[0];
+  if (relation.refColumns.length !== 1 || !column) return null;
+  const result = await browseTable(source, relation.to, {
+    page: firstPage(1),
+    filter: {
+      conditions: [{ column, op: 'lte', value: String(preselect[0] ?? '') }],
+    },
+    sort: null,
+    stableKey: relation.refColumns,
+  });
+  if (!result.ok || result.value.rows.rows.length === 0) return null;
+  const index = result.value.total - 1;
+  return Math.max(0, Math.floor(index / limit) * limit);
+};
 
 export const createReferencePickerSlice = ({
   set,
@@ -94,7 +136,7 @@ export const createReferencePickerSlice = ({
   };
 
   return {
-    openReferencePicker: async (owner, relation) => {
+    openReferencePicker: async (owner, relation, preselect = null) => {
       const active = source();
       if (!active) return;
       const page = firstPage(20);
@@ -120,37 +162,55 @@ export const createReferencePickerSlice = ({
         introspectable?.describe(relation.to).catch(() => null) ?? null,
         browseTable(active, relation.to, {
           page,
-          filter: null,
+          filter: null, // always the complete list — positioning never narrows it
           sort: null,
           stableKey: relation.refColumns,
         }),
       ]);
       const current = get().referencePicker;
       if (request !== epoch || !current) return;
-      const labels = schema ? labelColumns(columnsOf(schema), relation) : relation.refColumns;
+      const labels = schema ? labelColumns(columnsOf(schema)) : relation.refColumns;
+      const searchColumn = labels[0] ?? relation.refColumns[0] ?? '';
       if (!result.ok) {
         set({
           referencePicker: {
             ...current,
             labelColumns: labels,
-            searchColumn: labels[0] ?? relation.refColumns[0] ?? '',
+            searchColumn,
             loading: false,
             error: result.error.message,
           },
         });
         return;
       }
-      set({
-        referencePicker: {
-          ...current,
-          labelColumns: labels,
-          searchColumn: labels[0] ?? relation.refColumns[0] ?? '',
-          result: result.value.rows,
-          total: result.value.total,
-          loading: false,
-          error: result.value.rows.rows.length === 0 ? 'no parent rows available' : null,
-        },
-      });
+      const rows = result.value.rows;
+      const selected = matchIndexOf(rows, relation, preselect);
+      const opened: ReferencePickerState = {
+        ...current,
+        labelColumns: labels,
+        searchColumn,
+        result: rows,
+        total: result.value.total,
+        index: Math.max(0, selected),
+        loading: false,
+        error: rows.rows.length === 0 ? 'no parent rows available' : null,
+      };
+      set({ referencePicker: opened });
+      // The list always stays whole. When the bound row isn't within the
+      // first window, jump to its page (deduced from key order) and land the
+      // highlight on it — never into a filtered one-row list.
+      if (preselect && preselect.length > 0 && selected < 0) {
+        const offset = await locatePageOffset(active, relation, preselect, page.limit);
+        if (request !== epoch || offset === null || offset === page.offset) return;
+        await loadPage(opened, { offset, limit: page.limit });
+        const after = get().referencePicker;
+        const adjusted = after?.result
+          ? matchIndexOf(after.result, relation, preselect)
+          : -1;
+        if (after && adjusted >= 0) {
+          set({ referencePicker: { ...after, index: adjusted } });
+        }
+      }
     },
 
     moveReferencePicker: (delta) =>
@@ -247,15 +307,9 @@ export const createReferencePickerSlice = ({
         }
         values.push({ column: child, value: row[resultIndex] ?? null });
       }
-      const labels = picker.labelColumns.flatMap((name) => {
-        const index = picker.result?.columns.findIndex((column) => column.name === name) ?? -1;
-        const value = index >= 0 ? row[index] : null;
-        return value === null || value === undefined ? [] : [String(value)];
-      });
       const choice: ReferenceChoice = {
         relation: picker.relation,
         values,
-        label: labels.join(' · ') || picker.relation.to.name,
       };
       set({ referencePicker: null });
       if (picker.owner.kind === 'rowInsert') {

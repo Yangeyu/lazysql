@@ -11,10 +11,11 @@ export const theme = {
   accent: '#7aa2f7',
   /** Readable text colour to lay on top of a bright accent-filled chip. */
   onAccent: '#16161e',
-  /** Calm keyboard-focus surface: explicit on both sides so terminal defaults
-   *  never decide whether selected text is readable. */
-  focusBg: '#283457',
-  focusFg: '#c0caf5',
+  /** Keyboard-focus surface — a raised navy block on the dark panel. Explicit
+   *  on both sides so terminal defaults never decide whether the selected
+   *  text is readable; the tested 7:1 text contrast holds. */
+  focusBg: '#3a4a75',
+  focusFg: '#e2e9fd',
   magenta: '#bb9af7',
   green: '#9ece6a',
   yellow: '#e0af68',

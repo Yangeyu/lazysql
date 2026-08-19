@@ -20,6 +20,7 @@ import {
   objectRefKey,
   type ColumnDef,
   type ObjectRef,
+  type Relation,
 } from '../../../domain/datasource/schema.ts';
 import { insertRow } from '../../../application/usecases/InsertRow.ts';
 import { relationIdentity, type ReferenceChoice } from '../referencePicker.ts';
@@ -37,7 +38,6 @@ export interface InsertFieldDraft {
   readonly column: ColumnDef;
   readonly source: InsertValueSource;
   readonly input: InsertFieldInput;
-  readonly display?: string;
 }
 
 export interface RowInsertDraft {
@@ -132,6 +132,31 @@ export const insertPatch = (draft: RowInsertDraft): PatchResult => {
     patch.push({ column: column.name, value: input.text });
   }
   return { ok: true, value: patch };
+};
+
+/** The currently bound key values of a reference relation, in refColumns order
+ *  — one sibling field per child column contributes its bound value. Null when
+ *  any part is unbound, so a reopen then starts on page one. */
+const referencePreselect = (
+  draft: RowInsertDraft,
+  relation: Relation,
+): readonly CellValue[] | null => {
+  const key = relationIdentity(relation);
+  const values: CellValue[] = [];
+  for (let index = 0; index < relation.refColumns.length; index += 1) {
+    const childColumn = relation.columns[index];
+    if (!childColumn) return null;
+    const sibling = draft.fields.find(
+      (candidate) =>
+        candidate.source.kind === 'reference' &&
+        relationIdentity(candidate.source.relation) === key &&
+        candidate.column.name === childColumn,
+    );
+    const input = sibling?.input;
+    if (!input || input.kind !== 'bound') return null;
+    values.push(input.value);
+  }
+  return values;
 };
 
 export interface RowInsertSliceCtx {
@@ -351,9 +376,11 @@ export const createRowInsertSlice = ({
       if (!draft) return;
       const field = draft?.fields[draft.index];
       if (field?.source.kind === 'reference') {
+        // Reopening an already-bound field lands the list on that exact row.
         await get().openReferencePicker(
           { kind: 'rowInsert', fieldIndex: draft.index },
           field.source.relation,
+          referencePreselect(draft, field.source.relation),
         );
       } else if (field && isEnumField(field)) {
         // Preselect the field's current value so re-opening lands where it was.
@@ -449,7 +476,7 @@ export const createRowInsertSlice = ({
             const value = selected.get(field.column.name);
             return value === undefined
               ? field
-              : { ...field, input: { kind: 'bound', value }, display: choice.label };
+              : { ...field, input: { kind: 'bound', value } };
           }),
           error: null,
         },

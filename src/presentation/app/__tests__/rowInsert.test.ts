@@ -6,6 +6,7 @@ import type { ConnectionProfile } from '../../../domain/connection/ConnectionPro
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import type { IdGenerator } from '../../../application/ports/IdGenerator.ts';
 import { ok } from '../../../shared/Result.ts';
+import type { Filter } from '../../../domain/query/Query.ts';
 
 const ref = { name: 'items', kind: 'table' as const };
 const schema = {
@@ -208,10 +209,16 @@ test('Quick Add generates one stable program ID and binds a selected parent key'
   expect(store.getState().referencePicker?.searchColumn).toBe('name');
   store.getState().selectReferencePicker(1);
   await store.getState().chooseReference();
+  // Backfill is the pure key — no human-readable label is concatenated in.
   expect(store.getState().rowInsert?.fields[1]).toMatchObject({
     input: { kind: 'bound', value: 'user-2' },
-    display: 'Grace · user-2',
   });
+
+  // Reopening an already-bound field lands the highlight on that row
+  // ('user-2' is the second parent the mock returns).
+  await store.getState().activateInsertField();
+  expect(store.getState().referencePicker?.index).toBe(1);
+  store.getState().cancelReferencePicker();
   store.getState().moveInsertField(1);
   store.getState().setInsertFieldValue(2, 'new account');
   store.getState().submitInsert();
@@ -371,4 +378,121 @@ test('a declared enum column picks its value instead of accepting free text', as
   store.getState().cancelInsert();
   expect(store.getState().rowInsert).toBeNull();
   expect(store.getState().mode).toBe('normal');
+});
+
+test('reopening a bound reference keeps the full list and lands on the row beyond page one', async () => {
+  const task = { name: 'task', kind: 'table' as const };
+  const parent = { name: 'parent', kind: 'table' as const };
+  const relation = {
+    from: task,
+    columns: ['parent_id'],
+    to: parent,
+    refColumns: ['id'],
+  };
+  const taskSchema = {
+    ref: task,
+    detail: [{
+      kind: 'columns' as const,
+      columns: [
+        { name: 'parent_id', dataType: 'text', nullable: false, isPrimaryKey: false, insertBehavior: { kind: 'required' as const } },
+      ],
+    }],
+  };
+  const parentSchema = {
+    ref: parent,
+    detail: [{
+      kind: 'columns' as const,
+      columns: [
+        { name: 'id', dataType: 'text', nullable: false, isPrimaryKey: true },
+        { name: 'name', dataType: 'text', nullable: false, isPrimaryKey: false },
+      ],
+    }],
+  };
+  const parents = Array.from({ length: 25 }, (_, i) => [
+    `p${String(i).padStart(2, '0')}`,
+    `Parent ${String(i).padStart(2, '0')}`,
+  ]);
+  const applyFilter = (filter: Filter | null | undefined): string[][] => {
+    if (!filter) return parents;
+    let rows = parents;
+    for (const condition of filter.conditions) {
+      const columnIndex = condition.column === 'id' ? 0 : 1;
+      rows = rows.filter((row) => {
+        const value = String(row[columnIndex]);
+        switch (condition.op) {
+          case 'lte': return value <= condition.value;
+          case 'contains': return String(row[1]).includes(condition.value);
+          default: return true;
+        }
+      });
+    }
+    return rows;
+  };
+  const source = {
+    id: 'paged-insert-test',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([
+      Capability.Query,
+      Capability.SchemaIntrospect,
+      Capability.Browse,
+      Capability.RowEdit,
+    ]),
+    execute: async () => ({ shape: 'tabular' as const, columns: [], rows: [], truncated: false }),
+    introspect: async () => ({ objects: [task, parent] }),
+    describe: async (target: { name: string }) => target.name === 'parent' ? parentSchema : taskSchema,
+    browse: async (_target: { name: string }, spec: { page: { offset: number; limit: number }; filter?: Filter | null }) => {
+      const rows = applyFilter(spec.filter);
+      const window = rows.slice(spec.page.offset, spec.page.offset + spec.page.limit);
+      return {
+        shape: 'tabular' as const,
+        columns: [{ name: 'id' }, { name: 'name' }],
+        rows: window,
+        truncated: false,
+      };
+    },
+    count: async (_target: unknown, filter?: Filter | null) => applyFilter(filter).length,
+    insert: async () => ({ affected: 1 }),
+    update: async () => ({ affected: 1 }),
+    delete: async () => ({ affected: 1 }),
+    previewInsert: () => 'INSERT preview',
+    previewUpdate: () => 'UPDATE',
+    previewDelete: () => 'DELETE',
+  } satisfies DataSource & RowEditable & EditPreviewable & Record<string, unknown>;
+  const pageService: ConnectionService = {
+    list: async () => [profile],
+    open: async () => ok(source),
+    save: async () => {},
+    remove: async () => {},
+  };
+  const store = createAppStore({ connectionService: pageService, initial: profile });
+  await store.getState().init();
+  store.setState({
+    current: task,
+    structure: taskSchema,
+    structureRelations: [relation],
+    surface: 'browse',
+  });
+
+  store.getState().beginInsert();
+  expect(store.getState().rowInsert?.index).toBe(0);
+  await store.getState().activateInsertField();
+  expect(store.getState().referencePicker?.result?.rows.length).toBe(20);
+
+  // Pick 'p23' (row index 3 on page 2), then reopen the picker.
+  await store.getState().pageReferencePicker(1);
+  while (store.getState().referencePicker?.loading) await Bun.sleep(1);
+  expect(store.getState().referencePicker?.page.offset).toBe(20);
+  store.getState().selectReferencePicker(3);
+  await store.getState().chooseReference();
+  expect(store.getState().rowInsert?.fields[0]?.input).toEqual({ kind: 'bound', value: 'p23' });
+
+  await store.getState().activateInsertField();
+  expect(store.getState().referencePicker?.appliedQuery).toBe('');
+  expect(store.getState().referencePicker?.total).toBe(25); // complete list, not narrowed
+  expect(store.getState().referencePicker?.page.offset).toBe(20); // jumped to the row's page
+  expect(store.getState().referencePicker?.index).toBe(3); // highlight on 'p23'
+  expect(store.getState().referencePicker?.result?.rows.length).toBe(5); // full window
+  store.getState().cancelInsert();
 });

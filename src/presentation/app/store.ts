@@ -590,7 +590,13 @@ export interface AppState {
   applyEnumPick: () => void;
   /** esc in the picker: keep the field's previous input and return to the form. */
   cancelEnumPicker: () => void;
-  openReferencePicker: (owner: ReferencePickerOwner, relation: Relation) => Promise<void>;
+  /** Open the parent-row picker; `preselect` (the currently bound key values,
+   *  in refColumns order) makes a reopened picker land on that exact row. */
+  openReferencePicker: (
+    owner: ReferencePickerOwner,
+    relation: Relation,
+    preselect?: readonly CellValue[] | null,
+  ) => Promise<void>;
   moveReferencePicker: (delta: number) => void;
   selectReferencePicker: (index: number) => void;
   pageReferencePicker: (delta: number) => void;

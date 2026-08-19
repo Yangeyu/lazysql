@@ -92,7 +92,6 @@ export type ReferencePickerOwner =
 export interface ReferenceChoice {
   readonly relation: Relation;
   readonly values: readonly { readonly column: string; readonly value: CellValue }[];
-  readonly label: string;
 }
 
 export interface ReferencePickerState {

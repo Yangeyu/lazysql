@@ -2,7 +2,9 @@
  * state; only the focused user field is a live native input, so cursor editing
  * stays with OpenTUI while the draft remains durable across field navigation.
  * Declared enum columns are the exception: their value set is closed, so the
- * field shows its value and `⏎` opens a picker instead of accepting free text. */
+ * field shows its value and `⏎` opens a picker instead of accepting free text.
+ * Pickers (also references) have no native input to draw a cursor, so the
+ * focused field's value cell wears the focusBg/focusFg surface instead. */
 
 import React from 'react';
 import { TextAttributes } from '@opentui/core';
@@ -142,7 +144,7 @@ const RowInsertFormImpl = ({
           const value = input.kind === 'value'
             ? input.text
             : input.kind === 'bound'
-              ? field.display ?? String(input.value)
+              ? String(input.value)
               : '';
           const tag = fieldTag(field, behavior);
           const placeholder = fieldPlaceholder(field, behavior);
@@ -189,10 +191,20 @@ const RowInsertFormImpl = ({
                   onSubmit={onSubmit}
                 />
               ) : (
+                // The focused picker field has no native input to draw a cursor,
+                // so the value cell carries the same focus surface as a focused
+                // grid cell — the one "you are here" affordance left to it.
                 <text
                   wrapMode="none"
                   width={valueWidth}
-                  fg={input.kind === 'value' || input.kind === 'bound' ? theme.cyan : theme.muted}
+                  fg={
+                    input.kind === 'value' || input.kind === 'bound'
+                      ? theme.cyan
+                      : focused
+                        ? theme.focusFg
+                        : theme.muted
+                  }
+                  bg={focused ? theme.focusBg : undefined}
                 >
                   {truncateByWidth(value || placeholder, valueWidth)}
                 </text>

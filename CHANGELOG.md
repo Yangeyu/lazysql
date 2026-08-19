@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.33](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.33) - 2026-08-19
+
+### Features
+
+- **tui:** Add enum-value picker for declared enum columns in Quick Add ([5b84f1f](https://github.com/Yangeyu/lazysql/commit/5b84f1f488b6aadd30e5a8c66fd243252e14d5cc))
+- **tui:** Make the parent picker key-first and bind pure IDs ([62c42a4](https://github.com/Yangeyu/lazysql/commit/62c42a416f0a4c124fefce3f3b0ad85af587be5f))
+
 ## [0.1.32](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.32) - 2026-08-16
 
 ### Features

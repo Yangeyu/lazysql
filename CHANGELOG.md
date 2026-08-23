@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.34](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.34) - 2026-08-23
+
+### Features
+
+- **tui:** Add schema-aware cell editors ([c82b0da](https://github.com/Yangeyu/lazysql/commit/c82b0da1d0cd62b0f8ddcb4c533c7754320f9c7d))
+
 ## [0.1.33](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.33) - 2026-08-19
 
 ### Features

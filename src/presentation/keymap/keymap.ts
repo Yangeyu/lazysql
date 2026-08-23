@@ -36,6 +36,7 @@ export type KeyContext =
   | 'connform'
   | 'cell'
   | 'cellEdit'
+  | 'cellChoice'
   | 'exporting'
   | 'querying'
   | 'generating'
@@ -53,6 +54,12 @@ export interface KeyFlags {
   readonly filterReturnAvailable: boolean;
   /** A database-rejected statement is present, so `^F` can ask AI to repair. */
   readonly repairAvailable: boolean;
+  /** The active text cell editor can bind database NULL explicitly. */
+  readonly cellNullAvailable: boolean;
+  /** The active text cell editor can bind an empty string explicitly. */
+  readonly cellEmptyAvailable: boolean;
+  /** The open parent selector can clear a nullable cell relation. */
+  readonly referenceClearAvailable: boolean;
 }
 
 export type KeyFlagInput = Pick<
@@ -65,6 +72,8 @@ export type KeyFlagInput = Pick<
   | 'surface'
   | 'filterReturnPoint'
   | 'queryFailure'
+  | 'cellView'
+  | 'referencePicker'
 >;
 
 /** Project store state into the capability gates shared by rendering and input
@@ -77,6 +86,15 @@ export const deriveKeyFlags = (s: KeyFlagInput): KeyFlags => ({
   errorAvailable: s.error !== null,
   filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
   repairAvailable: s.nlAvailable && s.queryFailure !== null,
+  cellNullAvailable:
+    s.cellView?.mode === 'edit' &&
+    s.cellView.editor.kind === 'text' &&
+    s.cellView.editor.allowNull,
+  cellEmptyAvailable:
+    s.cellView?.mode === 'edit' &&
+    s.cellView.editor.kind === 'text' &&
+    s.cellView.editor.allowEmpty,
+  referenceClearAvailable: s.referencePicker?.request.onClear !== undefined,
 });
 
 /** The effects a binding may need that the store doesn't own: leaving the
@@ -92,9 +110,12 @@ export interface DispatchEnv {
 
 /** The minimal slice of UI state that selects the active key context. */
 export interface ContextInput {
-  /** The cell inspector, if open — its `mode` splits view (`cell`) from edit
-   *  (`cellEdit`). Structurally typed so the store's `CellInspect` fits. */
-  readonly cellView: { readonly mode?: 'view' | 'edit' } | null;
+  /** The cell inspector, if open — its editor shape selects text or closed-set
+   *  keys. Structurally typed so the store's `CellInspect` fits. */
+  readonly cellView: {
+    readonly mode?: 'view' | 'edit';
+    readonly editor?: { readonly kind: 'text' | 'choice' };
+  } | null;
   readonly mode: Mode;
   readonly focus: Focus;
   readonly surface: SurfaceKind;
@@ -121,7 +142,10 @@ export const deriveContext = (s: ContextInput): KeyContext => {
   if (s.referencePicker) return 'referencePicker';
   if (s.rowInsert?.picker) return 'enumPick';
   if (s.mode === 'rowInsert') return 'rowInsert';
-  if (s.cellView) return s.cellView.mode === 'edit' ? 'cellEdit' : 'cell';
+  if (s.cellView?.mode === 'edit') {
+    return s.cellView.editor?.kind === 'choice' ? 'cellChoice' : 'cellEdit';
+  }
+  if (s.cellView) return 'cell';
   if (s.mode === 'connform') return 'connform';
   if (s.mode === 'filter') return 'filter';
   if (s.mode === 'treeFilter') return 'treeFilter';
@@ -388,6 +412,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '/', hint: 'search', desc: 'Search parent rows by their display field', match: ['/'], consume: true, primary: true, run: (s) => s.beginReferenceSearch() },
       { keys: 'n/p', hint: 'page', desc: 'Load the next / previous parent-row page', match: ['n'], run: (s) => s.pageReferencePicker(1) },
       { keys: 'n/p', hint: 'page', desc: 'Load the next / previous parent-row page', match: ['p'], run: (s) => s.pageReferencePicker(-1) },
+      { keys: '^N', hint: 'null', desc: 'Clear this nullable relation to NULL', match: ['^n'], consume: true, enabled: (f) => f.referenceClearAvailable, primary: true, run: (s) => void s.clearReferencePicker() },
       { keys: 'esc', hint: 'back', footer: 'esc back to fields', desc: 'Return to the insert fields', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelReferencePicker() },
     ],
   },
@@ -429,7 +454,20 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       // ⏎ inserts a newline; ADR 0011) — documentation-only rows.
       { keys: '^S', hint: 'save', desc: 'Save the change (stages an update confirm)' },
       { keys: '⏎', hint: 'newline', desc: 'Insert a newline — edit multi-line values' },
+      { keys: '^N', hint: 'null', desc: 'Replace the value with database NULL', enabled: (f) => f.cellNullAvailable },
+      { keys: '^E', hint: 'empty', desc: 'Replace the value with an empty string', enabled: (f) => f.cellEmptyAvailable },
       { keys: 'esc', hint: 'view', footer: 'esc discard edit', desc: 'Discard the edit — back to the value view', match: ['escape'], run: (s) => s.cancelEdit() },
+    ],
+  },
+  cellChoice: {
+    title: 'Choose cell value',
+    // A focused filter input owns printable characters; only named keys move
+    // or accept the closed set, matching the Quick Add enum picker.
+    bindings: [
+      { keys: '↑/↓', hint: 'value', desc: 'Move between matching values', match: ['up'], consume: true, run: (s) => s.moveCellChoice(-1) },
+      { keys: '↑/↓', hint: 'value', desc: 'Move between matching values', match: ['down'], consume: true, run: (s) => s.moveCellChoice(1) },
+      { keys: '⏎', hint: 'choose', desc: 'Use the highlighted value and review the exact UPDATE', match: ['return'], consume: true, primary: true, run: (s) => s.applyCellChoice() },
+      { keys: 'esc', hint: 'view', footer: 'esc discard edit', desc: 'Keep the original value and return to the inspector', match: ['escape'], consume: true, primary: true, run: (s) => s.cancelEdit() },
     ],
   },
   exporting: {

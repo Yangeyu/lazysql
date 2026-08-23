@@ -16,6 +16,7 @@ import { HelpOverlay } from '../components/HelpOverlay.tsx';
 import { ErrorOverlay } from '../components/ErrorOverlay.tsx';
 import { ConnectionForm } from '../components/ConnectionForm.tsx';
 import { CellView } from '../components/CellView.tsx';
+import { CellChoiceEditor } from '../components/CellChoiceEditor.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { ActionPalette } from '../components/ActionPalette.tsx';
 import { RowInsertForm } from '../components/RowInsertForm.tsx';
@@ -197,8 +198,21 @@ export const App = ({ clipboard }: AppProps) => {
       surface,
       filterReturnPoint,
       queryFailure,
+      cellView,
+      referencePicker,
     }),
-    [queryable, nlAvailable, insertable, current, error, surface, filterReturnPoint, queryFailure],
+    [
+      queryable,
+      nlAvailable,
+      insertable,
+      current,
+      error,
+      surface,
+      filterReturnPoint,
+      queryFailure,
+      cellView,
+      referencePicker,
+    ],
   );
   const context = deriveContext({ cellView, mode, focus, surface, mainTab, referencePicker, rowInsert });
   const actions = useMemo(
@@ -403,19 +417,45 @@ export const App = ({ clipboard }: AppProps) => {
       onScroll={(delta) => store.getState().scrollHelp(delta)}
       onViewport={(max) => store.getState().setHelpViewport(max)}
     />
-  ) : cellView ? (
+  ) : cellView?.mode === 'edit' && cellView.editor.kind === 'choice' ? (
+    <CellChoiceEditor
+      column={cellView.column}
+      editor={cellView.editor}
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onQuery={(query) => store.getState().setCellChoiceQuery(query)}
+      onSelect={(index) => store.getState().selectCellChoice(index)}
+      onChoose={() => store.getState().applyCellChoice()}
+    />
+  ) : cellView?.mode === 'edit' && cellView.editor.kind === 'text' ? (
     <CellView
+      key="cell-text-edit"
       column={cellView.column}
       value={cellView.value}
       offset={cellView.offset}
-      {...(cellView.mode === 'edit'
-        ? { mode: 'edit' as const, seedText: cellView.seedText }
-        : { mode: 'view' as const })}
+      mode="edit"
+      seed={cellView.editor.seed}
+      allowNull={cellView.editor.allowNull}
+      allowEmpty={cellView.editor.allowEmpty}
       hints={footerHints(context, flags)}
       termRows={terminalRows}
       termCols={terminalCols}
       onScroll={(delta) => store.getState().scrollCell(delta)}
-      onEditSubmit={(v) => store.getState().submitEdit(v)}
+      onEditSubmit={(draft) => store.getState().submitEdit(draft)}
+    />
+  ) : cellView ? (
+    <CellView
+      key="cell-view"
+      column={cellView.column}
+      value={cellView.value}
+      offset={cellView.offset}
+      mode="view"
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onScroll={(delta) => store.getState().scrollCell(delta)}
+      onEditSubmit={(draft) => store.getState().submitEdit(draft)}
     />
   ) : null;
 

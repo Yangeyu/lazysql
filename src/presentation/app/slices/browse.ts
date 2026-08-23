@@ -7,7 +7,13 @@
  */
 
 import type { StoreApi } from 'zustand/vanilla';
-import type { AppState, CellInspect, FilterReturnPoint } from '../store.ts';
+import type {
+  AppState,
+  CellInspect,
+  CellTextDraft,
+  CellValueChoice,
+  FilterReturnPoint,
+} from '../store.ts';
 import {
   asBrowsePreviewable,
   asEditPreviewable,
@@ -18,9 +24,15 @@ import {
 } from '../../../domain/datasource/DataSource.ts';
 import type { DataSourceError } from '../../../domain/errors/errors.ts';
 import { appError, fromError, type AppError } from '../appError.ts';
-import type { ObjectRef, ObjectSchema, Relation } from '../../../domain/datasource/schema.ts';
+import type {
+  ColumnDef,
+  ObjectRef,
+  ObjectSchema,
+  Relation,
+} from '../../../domain/datasource/schema.ts';
 import { columnsOf, objectRefKey } from '../../../domain/datasource/schema.ts';
 import type { RowKey, RowPatch, FieldValue } from '../../../domain/datasource/edit.ts';
+import type { CellValue } from '../../../domain/datasource/ResultSet.ts';
 import {
   firstPage,
   nextPage,
@@ -38,6 +50,7 @@ import {
   isJsonText,
   prettyJson,
 } from '../../components/cellFormat.ts';
+import { clampChoiceIndex, filterChoiceValues } from '../../choice.ts';
 
 export const PAGE_SIZE = 100;
 
@@ -122,6 +135,10 @@ export type BrowseActions = Pick<
   | 'beginEdit'
   | 'cancelEdit'
   | 'submitEdit'
+  | 'moveCellChoice'
+  | 'selectCellChoice'
+  | 'setCellChoiceQuery'
+  | 'applyCellChoice'
   | 'beginDelete'
 >;
 
@@ -283,6 +300,50 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
 
   const keyText = (key: RowKey): string =>
     key.map((k) => `${k.column}=${String(k.value)}`).join(' AND ');
+
+  const stageUpdate = (
+    ref: ObjectRef,
+    key: RowKey,
+    patch: RowPatch,
+  ): void => {
+    const active = source();
+    const columns = patch.map((field) => field.column);
+    const preview = active ? asEditPreviewable(active) : null;
+    set({
+      mode: 'confirm',
+      cellView: null,
+      error: null,
+      pending: {
+        title: `Update ${columns.join(', ')} in ${ref.name}?`,
+        statement:
+          preview?.previewUpdate(ref, key, patch) ??
+          `update ${ref.name} set ${columns.join(', ')} where ${keyText(key)}`,
+        tone: 'normal',
+        run: async () => {
+          const live = source();
+          if (!live) return;
+          const result = await updateRow(live, ref, key, patch);
+          if (!result.ok) {
+            set({ status: 'error', error: editFailure(live, 'update', result.error) });
+          } else await reloadKeepingCursor();
+        },
+      },
+    });
+  };
+
+  const finishNoChange = (cellView: CellInspect): void => {
+    set({
+      cellView: backToView(cellView),
+      notice: 'no change',
+      error: null,
+    });
+  };
+
+  const choiceValues = (
+    choices: readonly CellValueChoice[],
+    query: string,
+  ): readonly CellValueChoice[] =>
+    filterChoiceValues(choices, query, (choice) => choice.label);
 
   const actions: BrowseActions = {
     clickGrid: (row, col) => {
@@ -489,9 +550,18 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     },
 
     beginEdit: () => {
-      const { result, gridRow, gridCol, pkColumns, structure, current, cellView } = get();
+      const {
+        result,
+        gridRow,
+        gridCol,
+        pkColumns,
+        structure,
+        structureRelations,
+        current,
+        cellView,
+      } = get();
       const column = result?.columns[gridCol]?.name;
-      if (!result || !column) return;
+      if (!result || !column || !current) return;
       if (pkColumns.length === 0) {
         set({ error: appError('table has no primary key — editing disabled') });
         return;
@@ -510,19 +580,120 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         set({ error: appError('binary value — not editable here') });
         return;
       }
-      // The <textarea> holds the draft (seeded from `seedText`); the store keeps
-      // no draft of its own — submitEdit reads the widget's text on ^S. On a
-      // jsonCanonical column (from the object's cached describe) the seed is
-      // pretty-printed: the store normalizes JSON anyway, so the layout is free.
       // Mid-navigation `structure` lands before load() commits `current` (the
       // nav epoch only discards STALE sets, it doesn't order these two), so the
       // cache may briefly describe the NEXT object — only trust a match.
-      const described =
+      const structureMatches =
         structure != null &&
         current != null &&
-        objectRefKey(structure.ref) === objectRefKey(current)
-          ? columnsOf(structure).find((c) => c.name === column)
-          : undefined;
+        objectRefKey(structure.ref) === objectRefKey(current);
+      const describedColumns: readonly ColumnDef[] = structureMatches
+        ? columnsOf(structure)
+        : [];
+      const described = describedColumns.find((candidate) => candidate.name === column);
+      const offset = cellView?.offset ?? 0;
+      const view: CellInspect = { mode: 'view', column, value, offset };
+      const row = result.rows[gridRow];
+      if (!row) return;
+      const rowValues = new Map<string, CellValue>();
+      for (let index = 0; index < result.columns.length; index += 1) {
+        const name = result.columns[index]?.name;
+        if (name) rowValues.set(name, row[index] ?? null);
+      }
+
+      if (described?.insertBehavior?.kind === 'generated') {
+        set({ error: appError(`${column} is generated by the database — editing disabled`) });
+        return;
+      }
+
+      const relations = structureMatches
+        ? structureRelations.filter((relation) => relation.columns.includes(column))
+        : [];
+      if (relations.length > 1) {
+        set({
+          error: appError(
+            `${column} belongs to multiple foreign keys — use the SQL editor to choose the target explicitly`,
+          ),
+        });
+        return;
+      }
+      const relation = relations[0];
+      if (relation) {
+        const currentReference: CellValue[] = [];
+        for (const childColumn of relation.columns) {
+          if (!rowValues.has(childColumn)) {
+            set({ error: appError(`cannot read ${childColumn} for this relation`) });
+            return;
+          }
+          currentReference.push(rowValues.get(childColumn) ?? null);
+        }
+        const unchanged = (patch: RowPatch): boolean =>
+          patch.every((field) => Object.is(rowValues.get(field.column), field.value));
+        const applyReferencePatch = (patch: RowPatch): void => {
+          if (unchanged(patch)) finishNoChange(view);
+          else stageUpdate(current, rowKey, patch);
+        };
+        const canClear = relation.columns.every(
+          (name) => describedColumns.find((candidate) => candidate.name === name)?.nullable,
+        );
+        set({ cellView: view, error: null });
+        void get().openReferencePicker(
+          {
+            prompt: `${relation.columns.join(', ')} → ${relation.to.name}`,
+            onChoose: (choice) => applyReferencePatch(choice.values),
+            ...(canClear
+              ? {
+                  onClear: () =>
+                    applyReferencePatch(
+                      relation.columns.map((name) => ({ column: name, value: null })),
+                    ),
+                }
+              : {}),
+          },
+          relation,
+          currentReference.some((entry) => entry === null) ? null : currentReference,
+        );
+        return;
+      }
+
+      const choiceList: CellValueChoice[] = [];
+      if (described?.nullable) choiceList.push({ label: 'NULL', value: null });
+      if ((described?.enumValues?.length ?? 0) > 0) {
+        for (const enumValue of described?.enumValues ?? []) {
+          choiceList.push({
+            label: enumValue === '' ? "''" : enumValue,
+            value: enumValue,
+          });
+        }
+      } else if (described?.valueKind === 'boolean') {
+        choiceList.push(
+          { label: 'false', value: false },
+          { label: 'true', value: true },
+        );
+      }
+      if (choiceList.length > (described?.nullable ? 1 : 0)) {
+        const selected = choiceList.findIndex((choice) => Object.is(choice.value, value));
+        set({
+          cellView: {
+            mode: 'edit',
+            column,
+            value,
+            offset,
+            ref: current,
+            rowKey,
+            editor: {
+              kind: 'choice',
+              source: described?.enumValues ? 'enum' : 'boolean',
+              choices: choiceList,
+              query: '',
+              index: Math.max(0, selected),
+            },
+          },
+          error: null,
+        });
+        return;
+      }
+
       const jsonCanonical = described?.jsonKind === 'canonical';
       const raw = cellEditText(value);
       const seedText = jsonCanonical ? (prettyJson(raw) ?? raw) : raw;
@@ -531,11 +702,18 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           mode: 'edit',
           column,
           value,
-          offset: cellView?.offset ?? 0,
-          seedText,
-          jsonCanonical,
-          boolColumn: described?.valueKind === 'boolean' ? true : undefined,
+          offset,
+          ref: current,
           rowKey,
+          editor: {
+            kind: 'text',
+            seed: value === null
+              ? { kind: 'null' }
+              : { kind: 'value', text: seedText },
+            jsonCanonical,
+            allowNull: described?.nullable === true || value === null,
+            allowEmpty: !jsonCanonical,
+          },
         },
         error: null,
       });
@@ -547,65 +725,98 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     cancelEdit: () =>
       set((s) => (s.cellView ? { cellView: backToView(s.cellView), error: null } : {})),
 
-    submitEdit: (value) => {
-      const active = source();
-      const { current, cellView } = get();
-      if (!current || cellView?.mode !== 'edit') {
+    submitEdit: (draft: CellTextDraft) => {
+      const { cellView } = get();
+      if (cellView?.mode !== 'edit' || cellView.editor.kind !== 'text') {
         set({ mode: 'normal', cellView: null });
         return;
       }
-      // Target the cell the draft was SEEDED from (column + frozen row key),
-      // never the live cursor — the grid under the overlay is still clickable,
-      // so gridRow/gridCol may have moved since `e`.
-      const { column, rowKey: key } = cellView;
-      if (cellView.jsonCanonical) {
+      const { editor } = cellView;
+      if (draft.kind === 'null') {
+        if (!editor.allowNull) {
+          set({ error: appError(`${cellView.column} does not accept NULL`) });
+          return;
+        }
+        if (cellView.value === null) {
+          finishNoChange(cellView);
+          return;
+        }
+        stageUpdate(cellView.ref, cellView.rowKey, [
+          { column: cellView.column, value: null },
+        ]);
+        return;
+      }
+      if (editor.jsonCanonical) {
         // Untouched pretty seed → nothing to stage: the seed's layout is OUR
         // reformatting, not the user's edit. Plain columns keep save-always
         // semantics (a deliberate re-save can fire ON UPDATE triggers).
-        if (value === cellView.seedText) {
-          set({ cellView: backToView(cellView), notice: 'no change', error: null });
+        if (editor.seed.kind === 'value' && draft.text === editor.seed.text) {
+          finishNoChange(cellView);
           return;
         }
         // A jsonCanonical column would reject malformed JSON anyway — fail
         // here, next to the draft, instead of at the database.
-        if (!isJsonText(value)) {
+        if (!isJsonText(draft.text)) {
           set({ error: appError('not valid JSON — fix the draft or esc to discard') });
           return;
         }
       }
-      // Echo the dialect's own statement (value-inlined) when the source can
-      // render one, so the approved text can't drift from what runs; the
-      // readable fallback covers document/kv sources with no SQL to show.
-      // A JSON draft stays text (the JSON literal `true` is jsonb text, not a
-      // boolean param); elsewhere rebind the draft to the column's own kind.
-      const patch: RowPatch = [
+      stageUpdate(cellView.ref, cellView.rowKey, [
         {
-          column,
-          value: cellView.jsonCanonical
-            ? value
-            : cellDraftValue(value, cellView.value, cellView.boolColumn),
+          column: cellView.column,
+          value: editor.jsonCanonical
+            ? draft.text
+            : cellDraftValue(draft.text, cellView.value),
         },
-      ];
-      const preview = active ? asEditPreviewable(active) : null;
-      set({
-        mode: 'confirm',
-        cellView: null, // leave the editor; the confirm owns the screen + y/n
-        error: null,
-        pending: {
-          title: `Update ${column} in ${current.name}?`,
-          statement:
-            preview?.previewUpdate(current, key, patch) ??
-            `update ${current.name} set ${column} where ${keyText(key)}`,
-          tone: 'normal',
-          run: async () => {
-            const live = source();
-            if (!live) return;
-            const r = await updateRow(live, current, key, patch);
-            if (!r.ok) set({ status: 'error', error: editFailure(live, 'update', r.error) });
-            else await reloadKeepingCursor();
+      ]);
+    },
+
+    moveCellChoice: (delta) =>
+      set((state) => {
+        const cell = state.cellView;
+        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        const filtered = choiceValues(cell.editor.choices, cell.editor.query);
+        const index = clampChoiceIndex(filtered.length, cell.editor.index + delta);
+        return index === null
+          ? {}
+          : { cellView: { ...cell, editor: { ...cell.editor, index } } };
+      }),
+
+    selectCellChoice: (requestedIndex) =>
+      set((state) => {
+        const cell = state.cellView;
+        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        const filtered = choiceValues(cell.editor.choices, cell.editor.query);
+        const index = clampChoiceIndex(filtered.length, requestedIndex);
+        return index === null
+          ? {}
+          : { cellView: { ...cell, editor: { ...cell.editor, index } } };
+      }),
+
+    setCellChoiceQuery: (query) =>
+      set((state) => {
+        const cell = state.cellView;
+        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        return {
+          cellView: {
+            ...cell,
+            editor: { ...cell.editor, query, index: 0 },
           },
-        },
-      });
+        };
+      }),
+
+    applyCellChoice: () => {
+      const cell = get().cellView;
+      if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return;
+      const selected = choiceValues(cell.editor.choices, cell.editor.query)[cell.editor.index];
+      if (!selected) return;
+      if (Object.is(selected.value, cell.value)) {
+        finishNoChange(cell);
+        return;
+      }
+      stageUpdate(cell.ref, cell.rowKey, [
+        { column: cell.column, value: selected.value },
+      ]);
     },
 
     beginDelete: () => {

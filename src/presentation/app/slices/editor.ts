@@ -40,6 +40,7 @@ import { isInputRequest } from '../../../application/ports/SqlGenerator.ts';
 import {
   relationForInputNeed,
   type ReferenceChoice,
+  type ReferencePickerRequest,
 } from '../referencePicker.ts';
 import type { QueryHistoryStore } from '../../../application/ports/QueryHistoryStore.ts';
 import { complete } from '../../completion/sqlCompleter.ts';
@@ -383,6 +384,17 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   let generationAbort: AbortController | null = null;
   let queryAbort: AbortController | null = null;
   let queryEpoch = 0;
+
+  const assistantReferenceRequest = (question: string): ReferencePickerRequest => ({
+    prompt: question,
+    onChoose: (choice) => get().applyAssistantReference(choice),
+    onCancel: () => {
+      set({
+        assistantClarification: null,
+        notice: 'AI clarification cancelled',
+      });
+    },
+  });
 
   /** Describe a bounded object set, keeping the bulk fast path and filling any
    * holes through the ordinary introspection capability. */
@@ -852,7 +864,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         },
       });
       await get().openReferencePicker(
-        { kind: 'assistant', question: first.question },
+        assistantReferenceRequest(first.question),
         relation,
       );
       return;
@@ -1041,8 +1053,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const activeGeneration = generationAbort;
       generationAbort = null;
       activeGeneration?.abort();
-      const { mode, referencePicker } = get();
-      const clarifying = referencePicker?.owner.kind === 'assistant';
+      const { mode, referencePicker, assistantClarification } = get();
+      const clarifying = referencePicker !== null && assistantClarification !== null;
       if (mode === 'nl' || mode === 'generating' || clarifying) {
         set({
           mode: 'normal',
@@ -1094,7 +1106,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
           },
         });
         await get().openReferencePicker(
-          { kind: 'assistant', question: nextNeed.question },
+          assistantReferenceRequest(nextNeed.question),
           relation,
         );
         return;

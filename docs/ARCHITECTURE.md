@@ -281,7 +281,7 @@ LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链�
 - 左：连接/库/Schema/表的树（Sidebar）。
 - 右上：可展开/收起的 QueryEditor；右下：共享 DataGrid / DDL 结果表面。
 - 底：状态栏 + 命令栏。
-- 叠加层：连接配置、Quick Add（含父记录与枚举值选择器）、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
+- 叠加层：连接配置、Quick Add、共享父记录/闭集值选择器、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
 
 ### 6.2 键位表：描述 + 行为的唯一真相（详见 ADR 0007）
 
@@ -324,17 +324,24 @@ focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input）�
 
 原生输入 widget 自持编辑态并用事件镜像必要状态；连接表单是唯一仍由 dispatcher 路由字符的上下文。
 AI 生成的 INSERT 经 `^G → SqlGenerator → SQL editor` 主路径供用户审阅，绝不自动执行；声明外键缺少父记录
-时先经过共享 `referencePicker` slice。离线 Quick Add 的 `rowInsert` slice 按来源持有字段：database 默认省略，
+时先经过共享 `referencePicker` slice。该 slice 只浏览父记录并返回声明键，完成动作由调用者注入，因此 Quick Add、
+Ask AI 澄清与 cell edit 复用同一选择器而无需在选择器内按消费者分支。离线 Quick Add 的 `rowInsert` slice 按来源持有字段：database 默认省略，
 program 通过 `IdGenerator` 按 adapter 从字段类型/长度投影出的 `idGeneration` 约束为 required 单列 PK 生成一次；
 随机文本约束显式携带长度与允许字符集，生成器不内置业务 ID 格式，
 reference 只接受选择器的 bound value，user 才接收业务文本；无法声明安全 ID 格式时阻断 Quick Add，绝不退回
-裸 ID 输入。user 字段中声明枚举的列不接受自由文本：`⏎` 打开其 `enumValues` 的值选择器（同一
-`filteredEnumChoices` 纯函数同时驱动索引钳制与渲染，二者永不漂移；大小写不敏感的边打边过滤 + `↑/↓`
+裸 ID 输入。user 字段中声明枚举的列不接受自由文本：`⏎` 打开其 `enumValues` 的值选择器（共享
+`filterChoiceValues` 纯函数同时驱动索引钳制与渲染，二者永不漂移；大小写不敏感的边打边过滤 + `↑/↓`
 高亮 + `⏎` 回填为 value 文本 + `esc` 保留原值），`^Space` 保留为表单上的单键循环，布尔列只用 `^Space`。
 选择器是嵌在 `rowInsert` 草稿内的瞬态状态（`picker`），随草稿一起取消/重置，无需平行清理点。
 输入判别联合为 `omit | null | value(text) | bound(value)`。错误定位到字段。
 `i` 只在 table 且具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 时出现；取消/失败
 保留草稿，成功后才刷新 browse。详见 ADR 0021。
+
+Cell inspector 的 edit 子态由 `CellEditor = text | choice` 判别联合表达：普通文本/JSON 使用原生多行
+`<textarea>`，草稿显式区分 `null | value(text)`；声明 enum/boolean 使用同一闭集过滤规则；声明外键转交共享
+`referencePicker`，复合键的所有 child column 组成一个 `RowPatch`。数据库 generated 列在没有独立 update
+语义前 fail closed 为只读；缺少列事实则退回文本编辑。所有路径冻结打开时的 `ObjectRef + RowKey`，再进入同一条
+精确预览 → y/n → `updateRow` 写回链路，绝不从 data type 字符串猜编辑器。详见 ADR 0011。
 异步 DB/LLM 操作通过判别后的 mode 与 activity 状态驱动 UI，**用 `AbortController` 贯穿取消**；
 controller 与请求 epoch 由发起操作的 presentation slice 持有，跨层只传 `AbortSignal`，取消或被新请求
 取代的迟到结果不得写回。查询期间保留旧网格，状态条展示运行种类、实时耗时和 `esc cancel query`。
@@ -466,7 +473,7 @@ src/
   - ✅ 连接管理：`ConnectionRepository`/`SecretStore`/`DataSourceFactory` 三个出站端口；`YamlConnectionRepository`(`connections.yml`，无密码，可手编) + `FileSecretStore`(`secrets.json`，`chmod 600`)。`OpenConnection` 用例解析密钥并合并进 options 后连接。**in-TUI 连接选择器**(`Root` 组件管理 选择器↔浏览 阶段机) + 会话内切换(``` ` ``` 键经 `ShellContext`)；组合根无 arg 进选择器、带名称/文件直连、首次运行写起始配置。
   - ✅ `KeychainSecretStore`：`SecretStore` 的第二实现(macOS `security` CLI，零 native 依赖)，`LAZYSQL_SECRETS=keychain` 开启。**新增引擎/密钥后端只动 `adapters/`，端口之上零改动**——三度兑现 OCP/DIP。
   - ✅ in-TUI 新建/编辑/测试连接表单；Linux/Windows Keychain 后端仍未实现，默认文件密钥库跨平台可用。
-- **Phase 2 · 数据编辑** ✅：启用 `RowEditable`/`Transactional` 能力。参数化 DML（`dml.ts`，**拒绝无 WHERE 的 update/delete**）；每次写入跑在真事务里，`affected≠1 → 回滚`（防误改多行）；TUI 在 cell inspector 内用 `e` 编辑、网格用 `d` 删除，`i` 提供无需 AI 的 Quick Add。三者均经二次确认展示精确语句。Quick Add 按 database/program/reference/user 四种值来源处理字段；程序按字段约束生成单列主 ID、声明外键选父记录，草稿显式区分 omit / NULL / 空字符串 / bound value；三引擎共享契约覆盖列事实与普通/全默认插入（ADR 0021）。
+- **Phase 2 · 数据编辑** ✅：启用 `RowEditable`/`Transactional` 能力。参数化 DML（`dml.ts`，**拒绝无 WHERE 的 update/delete**）；每次写入跑在真事务里，`affected≠1 → 回滚`（防误改多行）；TUI 在 cell inspector 内用 `e` 进入 schema-aware editor（文本/JSON、enum/boolean 闭集、声明外键父记录选择、显式 NULL，复合外键整组更新，generated 列只读）、网格用 `d` 删除，`i` 提供无需 AI 的 Quick Add。三者均经二次确认展示精确语句。Quick Add 按 database/program/reference/user 四种值来源处理字段；程序按字段约束生成单列主 ID、声明外键选父记录，草稿显式区分 omit / NULL / 空字符串 / bound value；三引擎共享契约覆盖列事实与普通/全默认插入（ADR 0011/0021）。
 - **Phase 3 · 查询编辑器** ✅：第二个主视图(`view: browse | query`)。经 `Queryable` 执行自由 SQL、复用 `DataGrid` 渲染结果、按连接持久化历史(`^P/^N`)。**schema 感知补全**——纯 tokenizer 引擎按前置关键字给表/列/共享关键字，并经 `SqlVocabulary` 合入当前方言；候选有类型、可选择/点击。执行进入可取消的查询生命周期，PG/MySQL 真正中止服务端语句，迟到结果没有写回权（ADR 0019）。
 - **Phase 4 · Schema 管理** ✅：对象内省、列/关系/定义视图、Data/DDL tab、方言正确的 DROP 草稿及依赖 CASCADE 二次确认。
 - **Phase 5 · NL→SQL (LLM)** ✅：`SqlGenerator` 出站端口（**端口即 provider 抽象**）。`GenerateSql` 用例：生成或返回结构化表/输入请求；拿到 SQL 后才 `classify`(read/write/ddl)→`Result`，**绝不执行**。TUI `^G` 是自然语言查询与 INSERT 的主入口；schema context 携带 required/default/generated 与声明外键事实。缺少父记录时共用可搜索/分页选择器，精确键值回传后再生成；生成中 `esc` 经 `AbortSignal` 取消且保留既有 SQL；结果填入编辑器供审查，用户自行回车运行。

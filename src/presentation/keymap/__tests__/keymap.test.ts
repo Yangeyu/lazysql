@@ -1,6 +1,6 @@
 import { test, expect, mock } from 'bun:test';
 import { actionEntries, deriveContext, footerHints, helpGroups, dispatchKey } from '../keymap.ts';
-import type { ContextInput } from '../keymap.ts';
+import type { ContextInput, KeyFlags } from '../keymap.ts';
 import type { AppState } from '../../app/store.ts';
 
 const base: ContextInput = {
@@ -11,6 +11,19 @@ const base: ContextInput = {
   mainTab: 'data',
 };
 
+const keyFlags = (over: Partial<KeyFlags> = {}): KeyFlags => ({
+  queryable: true,
+  nlAvailable: true,
+  insertAvailable: false,
+  errorAvailable: false,
+  filterReturnAvailable: false,
+  repairAvailable: false,
+  cellNullAvailable: false,
+  cellEmptyAvailable: false,
+  referenceClearAvailable: false,
+  ...over,
+});
+
 test('deriveContext follows a strict precedence: cell inspector wins over input modes', () => {
   expect(deriveContext({ ...base, cellView: { mode: 'view' }, mode: 'filter' })).toBe('cell');
 });
@@ -18,6 +31,9 @@ test('deriveContext follows a strict precedence: cell inspector wins over input 
 test('the cell inspector splits view from edit by its own mode', () => {
   expect(deriveContext({ ...base, cellView: { mode: 'view' } })).toBe('cell');
   expect(deriveContext({ ...base, cellView: { mode: 'edit' } })).toBe('cellEdit');
+  expect(
+    deriveContext({ ...base, cellView: { mode: 'edit', editor: { kind: 'choice' } } }),
+  ).toBe('cellChoice');
 });
 
 test('deriveContext ranks the input modes above pane focus', () => {
@@ -48,7 +64,7 @@ test('deriveContext falls back to plain pane focus', () => {
 });
 
 test('footerHints and helpGroups read the same registry for a context', () => {
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
   expect(footerHints('grid', flags)).toContain('sort');
   expect(footerHints('grid', flags)).toContain('ask AI');
   expect(footerHints('grid', flags)).toContain('export'); // X export the view (ADR 0012)
@@ -59,7 +75,7 @@ test('footerHints and helpGroups read the same registry for a context', () => {
 });
 
 test('footerHints curates to the primary actions; the ? panel keeps the full list', () => {
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
   // Movement (hint 'row') is muscle memory — omitted from the curated footer…
   expect(footerHints('grid', flags)).not.toContain('row');
   // …but the `?` overlay still lists it, deduped (up AND k → one 'row' entry).
@@ -73,7 +89,7 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
 });
 
 test('footerHints pins q quit · ? help · F1 actions at the end of a nav context', () => {
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
   const bar = footerHints('sidebar', flags);
   expect(bar).toContain('quit');
   expect(bar).toContain('help');
@@ -85,7 +101,7 @@ test('footerHints pins q quit · ? help · F1 actions at the end of a nav contex
 });
 
 test('footerHints leads with the action that reopens dismissed error details', () => {
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: true, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags({ errorAvailable: true });
   expect(footerHints('grid', flags).startsWith('! details')).toBe(true);
   expect(helpGroups('grid', flags)[1]?.bindings.some((b) => b.hint === 'details')).toBe(true);
 });
@@ -206,11 +222,14 @@ test('dispatchKey: Quick Add owns field-state chords and escape', () => {
   expect(cancelInsert).toHaveBeenCalledTimes(1);
 });
 
-test('dispatchKey: the parent selector chooses rows and escape returns to its owner', () => {
+test('dispatchKey: the parent selector chooses rows and escape returns to its requester', () => {
   const chooseReference = mock(async () => {});
   const cancelReferencePicker = mock(() => {});
   const s = stub({
-    referencePicker: { phase: 'list' } as AppState['referencePicker'],
+    referencePicker: {
+      phase: 'list',
+      request: { onChoose: () => {} },
+    } as unknown as AppState['referencePicker'],
     chooseReference,
     cancelReferencePicker,
   } as Partial<AppState>);
@@ -220,6 +239,21 @@ test('dispatchKey: the parent selector chooses rows and escape returns to its ow
 
   expect(chooseReference).toHaveBeenCalledTimes(1);
   expect(cancelReferencePicker).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: a nullable parent selector clears the whole relation', () => {
+  const clearReferencePicker = mock(async () => {});
+  const s = stub({
+    referencePicker: {
+      phase: 'list',
+      request: { onChoose: () => {}, onClear: () => {} },
+    } as unknown as AppState['referencePicker'],
+    clearReferencePicker,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'n', ctrl: true }), env());
+
+  expect(clearReferencePicker).toHaveBeenCalledTimes(1);
 });
 
 test('dispatchKey: the enum picker moves, chooses, and escapes back to the form', () => {
@@ -244,8 +278,30 @@ test('dispatchKey: the enum picker moves, chooses, and escapes back to the form'
   expect(applyEnumPick).toHaveBeenCalledTimes(1);
   expect(cancelEnumPicker).toHaveBeenCalledTimes(1);
 
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
   expect(footerHints('enumPick', flags)).toContain('⏎ choose');
+});
+
+test('dispatchKey: the cell choice editor moves, chooses, and returns to view', () => {
+  const moveCellChoice = mock((_delta: number) => {});
+  const applyCellChoice = mock(() => {});
+  const cancelEdit = mock(() => {});
+  const s = stub({
+    cellView: { mode: 'edit', editor: { kind: 'choice' } } as AppState['cellView'],
+    moveCellChoice,
+    applyCellChoice,
+    cancelEdit,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'up' }), env());
+  dispatchKey(s, key({ name: 'down' }), env());
+  dispatchKey(s, key({ name: 'return' }), env());
+  dispatchKey(s, key({ name: 'escape' }), env());
+
+  expect(moveCellChoice).toHaveBeenNthCalledWith(1, -1);
+  expect(moveCellChoice).toHaveBeenNthCalledWith(2, 1);
+  expect(applyCellChoice).toHaveBeenCalledTimes(1);
+  expect(cancelEdit).toHaveBeenCalledTimes(1);
 });
 
 test('dispatchKey: the enum picker keeps letters literal so the filter can type them', () => {
@@ -271,7 +327,7 @@ test('F1 opens action search even while a text context owns ordinary keys', () =
 });
 
 test('action search is derived from runnable keymap rows and filters all fields', () => {
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
 
   expect(actionEntries('grid', flags, 'clipboard').map((entry) => entry.label)).toEqual(['copy']);
   expect(actionEntries('grid', flags, 'switch picker').map((entry) => entry.label)).toEqual(['conn']);
@@ -306,14 +362,10 @@ test('Shift+Tab moves backward in the action palette', () => {
 
   dispatchKey(s, key({ name: 'tab', shift: true }), env());
 
-  expect(moveAction).toHaveBeenCalledWith(-1, actionEntries('grid', {
-    queryable: true,
-    nlAvailable: true,
-    insertAvailable: false,
-    errorAvailable: false,
-    filterReturnAvailable: false,
-    repairAvailable: false,
-  }, '').length);
+  expect(moveAction).toHaveBeenCalledWith(
+    -1,
+    actionEntries('grid', keyFlags(), '').length,
+  );
 });
 
 test('dispatchKey: 0/$ jump the column cursor to the first / last column', () => {
@@ -337,7 +389,7 @@ test('dispatchKey: 0/$ jump the column cursor to the first / last column', () =>
 test('the column-ends jump carries its own hint, so the ? overlay lists it', () => {
   // `shown()` dedupes by hint: reusing the 'col' of ←/→ h/l would silently drop
   // this row from the footer and the overlay while the key still fired.
-  const flags = { queryable: true, nlAvailable: true, insertAvailable: false, errorAvailable: false, filterReturnAvailable: false, repairAvailable: false };
+  const flags = keyFlags();
   const gridGroup = helpGroups('grid', flags)[0];
   expect(gridGroup?.bindings.filter((b) => b.hint === 'col ends').length).toBe(1);
 });

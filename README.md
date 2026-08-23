@@ -15,7 +15,7 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 ## ✨ Features
 
 - 🔌 **Multiple data sources**: PostgreSQL · MySQL/MariaDB · SQLite · MongoDB · Redis
-- 📊 **Browse / edit**: pagination · column sort · column filter · offline **Quick Add** with database/program/reference/user-owned fields (constraint-driven ID generation + parent-row picker) · row-level edit and delete (parameterized, run inside a real transaction, auto-rollback when `affected≠1`)
+- 📊 **Browse / edit**: pagination · column sort · column filter · schema-aware cell editors (text/JSON, enum/boolean choices, parent-row picker, explicit NULL) · offline **Quick Add** with database/program/reference/user-owned fields · row-level edit and delete (parameterized, run inside a real transaction, auto-rollback when `affected≠1`)
 - ⌨️ **SQL editor**: **multi-line editing** · cancellable execution with live elapsed time · per-connection persistent history (`^P/^N`) · **schema + dialect-aware completion** with typed keyword/table/column/schema candidates (Tab/Shift+Tab to select, Enter or click to accept) · collapses to a **one-line echo bar** (`^O`) so the grid keeps the screen
 - 📤 **Data export**: to **CSV · JSON · SQL** — the current grid view, a whole table, an entire schema/category, or a multi-select of tables (`v` to mark); streamed to disk at constant memory, cancellable (`esc`), with a live row count. CSV writes one file per table; JSON and SQL each combine into a single file. JSON-typed columns (`jsonb`, `json`, …) are embedded as native JSON, not escaped strings
 - 🧬 **Schema introspection**: tables / views / indexes / sequences / triggers / stored procedures / Postgres enums; inspect an object's columns (enum columns show their allowed values, foreign-key columns show what they point at) and DDL definition
@@ -177,7 +177,9 @@ For ordinary natural-language inserts, press `^G` and describe the change; the g
 
 Database default/generated fields are omitted and skipped. A required single-column primary ID is generated once by the program from the adapter-declared field constraint (UUID or bounded opaque text today); the text constraint carries both its length and allowed alphabet, rather than hiding one hard-coded ID format inside the generator. The ID is never shown as a user input and stays stable through review cancellation and database failures. If no safe format can be declared, Quick Add stops instead of falling back to a raw ID field. Declared foreign keys open the parent-row picker and are never generated. Declared enum columns (Postgres enum types, MySQL `ENUM(...)`) never take free text either — `⏎` picks from their declared values, so an invalid value has no path to the database (MySQL's lenient mode would otherwise silently store `''`). Validation jumps to the exact field. It is currently enabled for SQL tables; MongoDB/Redis remain gated until their typed-value input contract can preserve BSON/Redis value kinds safely.
 
-**Parent-row picker (Quick Add or Ask AI clarification)**
+**Parent-row picker (Quick Add, cell edit, or Ask AI clarification)**
+
+Rows lead with a safe human-readable label when one is declared (for example `name` or `title`), followed by the exact referenced key when space allows. Choosing still binds only the declared key columns; composite keys are applied as one patch.
 
 | Key | Action |
 |----|------|
@@ -185,16 +187,17 @@ Database default/generated fields are omitted and skipped. A required single-col
 | `/` | Search by the displayed human-readable field |
 | `n` / `p` | Next / previous page |
 | `⏎` | Bind the selected row's declared key |
+| `^N` | Clear every child column to `NULL` (nullable cell relation only) |
 | `esc` | Return without choosing (or cancel search first) |
 
-**Enum-value picker (Quick Add)**
+**Enum-value picker (Quick Add or cell edit)**
 
 | Key | Action |
 |----|------|
 | (typing) | Filter the declared values live (case-insensitive substring — every letter goes to the filter) |
 | `↑` / `↓` | Move between matching values |
-| `⏎` | Use the highlighted value — back to the fields |
-| `esc` | Keep the previous value — back to the fields |
+| `⏎` | Use the highlighted value and continue to review |
+| `esc` | Keep the previous value and return |
 
 **DDL / structure tab**
 
@@ -236,9 +239,11 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | Key | Action |
 |----|------|
 | `j` / `k` · `↑` / `↓` | Scroll the value |
-| `e` | Edit the cell in place (`^S` save · `esc` back) |
+| `e` | Edit using the schema-selected editor |
 | `y` | Copy the full value to the clipboard |
 | `q` / `esc` / `⏎` | Close |
+
+Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` reviews the exact `UPDATE`, `^N` selects database `NULL` when allowed, and `^E` selects an empty string. NULL and `''` are distinct states. Declared enum and boolean fields use a searchable closed-value picker. A declared foreign key opens the parent-row picker and updates every column of a composite key together. Database-generated columns remain read-only; when the source cannot declare richer field facts, editing conservatively falls back to text. Every change still passes through the existing `y/n` statement confirmation.
 
 **New / edit connection form**
 

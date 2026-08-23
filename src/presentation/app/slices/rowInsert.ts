@@ -27,6 +27,7 @@ import { relationIdentity, type ReferenceChoice } from '../referencePicker.ts';
 import { appError, fromError } from '../appError.ts';
 import type { AppState } from '../store.ts';
 import type { IdGenerator } from '../../../application/ports/IdGenerator.ts';
+import { clampChoiceIndex, filterChoiceValues } from '../../choice.ts';
 
 export type InsertFieldInput =
   | { readonly kind: 'omit' }
@@ -66,12 +67,7 @@ export interface EnumPickerState {
 export const filteredEnumChoices = (
   values: readonly string[],
   query: string,
-): readonly string[] => {
-  const needle = query.trim().toLowerCase();
-  return needle === ''
-    ? values
-    : values.filter((value) => value.toLowerCase().includes(needle));
-};
+): readonly string[] => filterChoiceValues(values, query, String);
 
 type PatchResult =
   | { readonly ok: true; readonly value: RowPatch }
@@ -233,12 +229,13 @@ export const createRowInsertSlice = ({
     const field = picker ? draft.fields[picker.fieldIndex] : null;
     if (!picker || !field) return null;
     const count = filteredEnumChoices(field.column.enumValues ?? [], picker.query).length;
-    if (count === 0) return null;
+    const clamped = clampChoiceIndex(count, index);
+    if (clamped === null) return null;
     return {
       ...draft,
       picker: {
         ...picker,
-        index: Math.max(0, Math.min(count - 1, index)),
+        index: clamped,
       },
     };
   };
@@ -378,7 +375,9 @@ export const createRowInsertSlice = ({
       if (field?.source.kind === 'reference') {
         // Reopening an already-bound field lands the list on that exact row.
         await get().openReferencePicker(
-          { kind: 'rowInsert', fieldIndex: draft.index },
+          {
+            onChoose: (choice) => get().applyInsertReference(draft.index, choice),
+          },
           field.source.relation,
           referencePreselect(draft, field.source.relation),
         );

@@ -127,10 +127,10 @@ export const formatCellValue = (value: CellValue): FormattedCell => {
 /**
  * The RAW editable text for a cell — what seeds the edit <textarea>. Unlike
  * `formatCellValue`, it does NOT pretty-print: JSON text is kept verbatim so
- * saving never silently reformats a text column's bytes (ADR 0011). `null`
- * becomes an empty draft (the null/empty-string distinction is not preserved —
- * a known limitation, as with the previous inline editor). Callers gate out
- * binary values before editing; a blob here degrades to its hex preview.
+ * saving never silently reformats a text column's bytes (ADR 0011). This helper
+ * only projects text: callers keep an explicit `null | value(text)` state so a
+ * database NULL never aliases the empty string. Callers gate out binary values
+ * before editing; a blob here degrades to its hex preview.
  */
 export const cellEditText = (value: CellValue): string => {
   if (value === null) return '';

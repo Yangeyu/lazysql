@@ -1,6 +1,5 @@
 import React from 'react';
 import { TextAttributes } from '@opentui/core';
-import stringWidth from 'string-width';
 import type { ReferencePickerState } from '../app/referencePicker.ts';
 import { Overlay } from './Overlay.tsx';
 import { truncateByWidth } from './wrapText.ts';
@@ -30,7 +29,7 @@ const ReferencePickerImpl = ({
   const width = Math.max(1, Math.min(termCols - 2, 96));
   const innerWidth = Math.max(1, width - 4);
   const height = Math.max(8, Math.min(termRows, 20));
-  const question = picker.owner.kind === 'assistant' ? picker.owner.question : null;
+  const question = picker.request.prompt ?? null;
   const bodyRows = Math.max(1, height - (question ? 8 : 7));
   const rows = picker.result?.rows ?? [];
   const maxTop = Math.max(0, rows.length - bodyRows);
@@ -82,19 +81,17 @@ const ReferencePickerImpl = ({
       {visible.map((row, visibleIndex) => {
         const index = top + visibleIndex;
         const focused = picker.phase === 'list' && index === picker.index;
-        // The row leads with its declared key (what ⏎ actually binds); the
-        // human-readable label follows and gives way first when space runs out.
         const key = picker.relation.refColumns.map((name) => cell(row, name)).join(', ');
         const label = picker.labelColumns.map((name) => cell(row, name)).join(' · ');
         const labelIsKey =
           picker.labelColumns.length === picker.relation.refColumns.length &&
           picker.labelColumns.every(
             (name, columnIndex) => name === picker.relation.refColumns[columnIndex],
-          );
+        );
         const cellWidth = Math.max(1, innerWidth - 2);
         const line = picker.labelColumns.length === 0 || labelIsKey
           ? truncateByWidth(key, cellWidth)
-          : `${key} · ${truncateByWidth(label, Math.max(1, cellWidth - stringWidth(key) - 3))}`;
+          : truncateByWidth(`${label} · ${key}`, cellWidth);
         return (
           <box key={`${index}:${key}`} flexDirection="row" onMouseDown={() => onSelect(index)}>
             <text wrapMode="none" width={2} fg={focused ? theme.accent : theme.muted}>

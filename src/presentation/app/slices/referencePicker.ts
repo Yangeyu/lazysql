@@ -1,6 +1,6 @@
-/** Shared parent-record selector for Quick Add and Ask AI clarification. It
+/** Shared parent-record selector for Quick Add, Ask AI and cell editing. It
  * browses only through source capabilities and returns declared key values;
- * consumers decide how those values change their own draft. */
+ * consumers decide how those values change their own state. */
 
 import type { StoreApi } from 'zustand/vanilla';
 import { asIntrospectable, type DataSource } from '../../../domain/datasource/DataSource.ts';
@@ -27,6 +27,7 @@ export type ReferencePickerActions = Pick<
   | 'setReferenceQuery'
   | 'applyReferenceSearch'
   | 'cancelReferencePicker'
+  | 'clearReferencePicker'
   | 'chooseReference'
 >;
 
@@ -136,12 +137,12 @@ export const createReferencePickerSlice = ({
   };
 
   return {
-    openReferencePicker: async (owner, relation, preselect = null) => {
+    openReferencePicker: async (completion, relation, preselect = null) => {
       const active = source();
       if (!active) return;
       const page = firstPage(20);
       const seed: ReferencePickerState = {
-        owner,
+        request: completion,
         relation,
         phase: 'list',
         query: '',
@@ -155,7 +156,7 @@ export const createReferencePickerSlice = ({
         loading: true,
         error: null,
       };
-      const request = ++epoch;
+      const requestId = ++epoch;
       set({ referencePicker: seed });
       const introspectable = asIntrospectable(active);
       const [schema, result] = await Promise.all([
@@ -168,7 +169,7 @@ export const createReferencePickerSlice = ({
         }),
       ]);
       const current = get().referencePicker;
-      if (request !== epoch || !current) return;
+      if (requestId !== epoch || !current) return;
       const labels = schema ? labelColumns(columnsOf(schema)) : relation.refColumns;
       const searchColumn = labels[0] ?? relation.refColumns[0] ?? '';
       if (!result.ok) {
@@ -201,7 +202,7 @@ export const createReferencePickerSlice = ({
       // highlight on it — never into a filtered one-row list.
       if (preselect && preselect.length > 0 && selected < 0) {
         const offset = await locatePageOffset(active, relation, preselect, page.limit);
-        if (request !== epoch || offset === null || offset === page.offset) return;
+        if (requestId !== epoch || offset === null || offset === page.offset) return;
         await loadPage(opened, { offset, limit: page.limit });
         const after = get().referencePicker;
         const adjusted = after?.result
@@ -283,13 +284,17 @@ export const createReferencePickerSlice = ({
         return;
       }
       epoch += 1;
-      set(picker.owner.kind === 'assistant'
-        ? {
-            referencePicker: null,
-            assistantClarification: null,
-            notice: 'AI clarification cancelled',
-          }
-        : { referencePicker: null });
+      set({ referencePicker: null });
+      void picker.request.onCancel?.();
+    },
+
+    clearReferencePicker: async () => {
+      const picker = get().referencePicker;
+      const clear = picker?.request.onClear;
+      if (!picker || !clear) return;
+      epoch += 1;
+      set({ referencePicker: null });
+      await clear();
     },
 
     chooseReference: async () => {
@@ -312,11 +317,7 @@ export const createReferencePickerSlice = ({
         values,
       };
       set({ referencePicker: null });
-      if (picker.owner.kind === 'rowInsert') {
-        get().applyInsertReference(picker.owner.fieldIndex, choice);
-      } else {
-        await get().applyAssistantReference(choice);
-      }
+      await picker.request.onChoose(choice);
     },
   };
 };

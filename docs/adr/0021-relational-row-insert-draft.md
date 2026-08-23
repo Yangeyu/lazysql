@@ -37,9 +37,10 @@
     `⏎` 打开 `enumValues` 值选择器（同一 `filteredEnumChoices` 纯函数同时驱动索引钳制与渲染；大小写不敏感
     边打边过滤 + `↑/↓` 高亮 + `⏎` 回填为 value 文本 + `esc` 保留原值），`^Space` 保留为表单上的单键循环，
     布尔列只用 `^Space`。选择器是嵌在 `rowInsert` 草稿内的瞬态 `picker` 状态，随表单一同取消/重置。
-6. Quick Add 与 Ask AI 共用一个可搜索、可分页的父记录选择器。显示字段只用于人类识别（优先 name/title/
-   label/username/email/code 并排除 password/token/secret 等）；真正写入只绑定声明外键的目标列，组合键按位置
-   成组回填，绝不让用户手填裸 ID。
+6. Quick Add、Ask AI 与 cell edit 共用一个可搜索、可分页的父记录选择器。显示字段只用于人类识别（优先
+   name/title/label/username/email/code 并排除 password/token/secret 等），渲染时人类标签在前、声明键在后；
+   真正写入只绑定声明外键的目标列，组合键按位置成组回填，绝不让用户手填裸 ID。选择器通过调用者注入的
+   完成命令交还选择结果，不在共享 slice 内按三种消费者分支。
 7. Quick Add 只对 table 且同时具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 的源开放。
    预览与执行复用 Dialect builder；全字段 omit 时 PostgreSQL/SQLite 用 `DEFAULT VALUES`，MySQL 用
    `() VALUES ()`。确认取消或数据库失败保留草稿，成功后才刷新。

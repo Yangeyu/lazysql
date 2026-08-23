@@ -11,18 +11,22 @@ import { ok } from '../../../shared/Result.ts';
 import { QueryError } from '../../../domain/errors/errors.ts';
 import { PostgresDialect } from '../../../adapters/datasource/sql/dialects/PostgresDialect.ts';
 import type {
+  Browsable,
   DataSource,
   DdlScriptable,
+  EditPreviewable,
   Queryable,
+  RelationIntrospectable,
   RowEditable,
+  SchemaIntrospectable,
   WriteErrorExplainable,
 } from '../../../domain/datasource/DataSource.ts';
 import type { ResultSet } from '../../../domain/datasource/ResultSet.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
-import type { ObjectKind } from '../../../domain/datasource/schema.ts';
+import type { ObjectKind, ObjectRef } from '../../../domain/datasource/schema.ts';
 import type { BrowseSpec, Filter } from '../../../domain/query/Query.ts';
-import type { RowPatch } from '../../../domain/datasource/edit.ts';
+import type { RowKey, RowPatch } from '../../../domain/datasource/edit.ts';
 import type { SqlDraftInput, SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
 import type { Exporter } from '../../../application/ports/Exporter.ts';
 import { SIDEBAR_STEP, SIDEBAR_MIN, SIDEBAR_MAX } from '../layout.ts';
@@ -163,10 +167,9 @@ test('Ask AI pauses for a declared parent row, then resumes with the selected ke
   store.setState({ current: account });
 
   await store.getState().generateFromNl('create an account');
-  expect(store.getState().referencePicker?.owner).toEqual({
-    kind: 'assistant',
-    question: 'Which user should own this account?',
-  });
+  expect(store.getState().referencePicker?.request.prompt).toBe(
+    'Which user should own this account?',
+  );
   expect(store.getState().queryText).toBe('');
   store.getState().selectReferencePicker(1);
   await store.getState().chooseReference();
@@ -1252,9 +1255,14 @@ test('esc in a cell edit discards the draft and falls back to the value view', (
       value: 'w1',
       offset: 0,
       mode: 'edit',
-      seedText: 'w1',
-      jsonCanonical: false,
-      boolColumn: undefined,
+      ref: { name: 'widgets', kind: 'table' },
+      editor: {
+        kind: 'text',
+        seed: { kind: 'value', text: 'w1' },
+        jsonCanonical: false,
+        allowNull: true,
+        allowEmpty: true,
+      },
       rowKey: [{ column: 'id', value: 1 }],
     },
   });
@@ -1302,14 +1310,316 @@ const editFixture = (payloadCanonical: boolean) => {
   return store;
 };
 
+const capturedEditFixture = async () => {
+  const previews: RowPatch[] = [];
+  const source: DataSource & RowEditable & EditPreviewable = {
+    id: 'captured-edit',
+    connect: async () => ok(undefined),
+    disconnect: async () => {},
+    ping: async () => true,
+    capabilities: () => new CapabilitySet([Capability.RowEdit]),
+    insert: async () => ({ affected: 1 }),
+    update: async () => ({ affected: 1 }),
+    delete: async () => ({ affected: 1 }),
+    previewInsert: () => 'insert preview',
+    previewUpdate: (_ref: ObjectRef, _key: RowKey, patch: RowPatch) => {
+      previews.push(patch);
+      return 'update preview';
+    },
+    previewDelete: () => 'delete preview',
+  };
+  const profile: ConnectionProfile = {
+    id: 'captured-edit',
+    name: 'Captured edit',
+    driver: 'postgres',
+    options: {},
+  };
+  const store = createAppStore({
+    connectionService: {
+      list: async () => [profile],
+      open: async () => ok(source),
+      save: async () => {},
+      remove: async () => {},
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  return { store, previews };
+};
+
+test('nullable text keeps database NULL distinct from an empty string', async () => {
+  const { store, previews } = await capturedEditFixture();
+  const ref = { name: 'notes', kind: 'table' as const };
+  const structure = {
+    ref,
+    detail: [{
+      kind: 'columns' as const,
+      columns: [
+        { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+        { name: 'body', dataType: 'text', nullable: true, isPrimaryKey: false },
+      ],
+    }],
+  };
+  const focusBody = (value: string | null): void => store.setState({
+    current: ref,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'body' }],
+      rows: [[1, value]],
+      truncated: false,
+    },
+    structure,
+    structureRelations: [],
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+    cellView: null,
+    mode: 'normal',
+    pending: null,
+    notice: null,
+    error: null,
+  });
+
+  focusBody(null);
+  store.getState().beginEdit();
+  const nullEdit = store.getState().cellView;
+  if (nullEdit?.mode !== 'edit' || nullEdit.editor.kind !== 'text') {
+    throw new Error('expected text edit');
+  }
+  expect(nullEdit.editor.seed).toEqual({ kind: 'null' });
+  store.getState().submitEdit({ kind: 'null' });
+  expect(previews).toEqual([]);
+  expect(store.getState().notice).toBe('no change');
+
+  store.getState().beginEdit();
+  store.getState().submitEdit({ kind: 'value', text: '' });
+  expect(previews[0]).toEqual([{ column: 'body', value: '' }]);
+
+  focusBody('memo');
+  store.getState().beginEdit();
+  store.getState().submitEdit({ kind: 'null' });
+  expect(previews[1]).toEqual([{ column: 'body', value: null }]);
+});
+
+test('a database-generated column stays read-only without update semantics', async () => {
+  const { store, previews } = await capturedEditFixture();
+  const ref = { name: 'reports', kind: 'table' as const };
+  store.setState({
+    current: ref,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'total' }],
+      rows: [[1, 42]],
+      truncated: false,
+    },
+    structure: {
+      ref,
+      detail: [{
+        kind: 'columns',
+        columns: [
+          { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+          {
+            name: 'total',
+            dataType: 'integer',
+            nullable: false,
+            isPrimaryKey: false,
+            insertBehavior: { kind: 'generated', expression: 'price * quantity' },
+          },
+        ],
+      }],
+    },
+    structureRelations: [],
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+  });
+
+  store.getState().beginEdit();
+
+  expect(store.getState().cellView).toBeNull();
+  expect(store.getState().error?.message).toContain('generated by the database');
+  expect(previews).toEqual([]);
+});
+
+test('declared enums edit through a searchable closed set', async () => {
+  const { store, previews } = await capturedEditFixture();
+  const ref = { name: 'tasks', kind: 'table' as const };
+  store.setState({
+    current: ref,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'status' }],
+      rows: [[1, 'live']],
+      truncated: false,
+    },
+    structure: {
+      ref,
+      detail: [{
+        kind: 'columns',
+        columns: [
+          { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+          {
+            name: 'status',
+            dataType: 'task_status',
+            nullable: true,
+            isPrimaryKey: false,
+            enumValues: ['draft', 'live', ''],
+          },
+        ],
+      }],
+    },
+    structureRelations: [],
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 1,
+  });
+
+  store.getState().beginEdit();
+  const edit = store.getState().cellView;
+  if (edit?.mode !== 'edit' || edit.editor.kind !== 'choice') {
+    throw new Error('expected enum choices');
+  }
+  expect(edit.editor.choices).toEqual([
+    { label: 'NULL', value: null },
+    { label: 'draft', value: 'draft' },
+    { label: 'live', value: 'live' },
+    { label: "''", value: '' },
+  ]);
+  expect(edit.editor.index).toBe(2);
+  store.getState().setCellChoiceQuery('dra');
+  store.getState().applyCellChoice();
+  expect(previews[0]).toEqual([{ column: 'status', value: 'draft' }]);
+});
+
+test('a composite foreign key picker stages every child column atomically', async () => {
+  const task = { namespace: 'public', name: 'tasks', kind: 'table' as const };
+  const user = { namespace: 'public', name: 'users', kind: 'table' as const };
+  const relation = {
+    from: task,
+    columns: ['tenant_id', 'user_id'],
+    to: user,
+    refColumns: ['tenant_id', 'id'],
+  };
+  const previews: RowPatch[] = [];
+  const parentRows: ResultSet = {
+    shape: 'tabular',
+    columns: [{ name: 'tenant_id' }, { name: 'id' }, { name: 'name' }],
+    rows: [['acme', 1, 'Ada'], ['beta', 9, 'Grace']],
+    truncated: false,
+  };
+  const source: DataSource & RowEditable & EditPreviewable & Browsable &
+    SchemaIntrospectable & RelationIntrospectable = {
+      id: 'composite-reference',
+      connect: async () => ok(undefined),
+      disconnect: async () => {},
+      ping: async () => true,
+      capabilities: () => new CapabilitySet([
+        Capability.SchemaIntrospect,
+        Capability.Browse,
+        Capability.RowEdit,
+      ]),
+      introspect: async () => ({ objects: [task, user] }),
+      describe: async (ref) => ({
+        ref,
+        detail: [{
+          kind: 'columns',
+          columns: ref.name === 'users'
+            ? [
+                { name: 'tenant_id', dataType: 'text', nullable: false, isPrimaryKey: true },
+                { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+                { name: 'name', dataType: 'text', nullable: false, isPrimaryKey: false },
+              ]
+            : [
+                { name: 'id', dataType: 'integer', nullable: false, isPrimaryKey: true },
+                { name: 'tenant_id', dataType: 'text', nullable: true, isPrimaryKey: false },
+                { name: 'user_id', dataType: 'integer', nullable: true, isPrimaryKey: false },
+              ],
+        }],
+      }),
+      relations: async () => [relation],
+      browse: async (ref) => ref.name === 'users'
+        ? parentRows
+        : {
+            shape: 'tabular',
+            columns: [{ name: 'id' }, { name: 'tenant_id' }, { name: 'user_id' }],
+            rows: [[7, 'acme', 1]],
+            truncated: false,
+          },
+      count: async (ref) => ref.name === 'users' ? 2 : 1,
+      insert: async () => ({ affected: 1 }),
+      update: async () => ({ affected: 1 }),
+      delete: async () => ({ affected: 1 }),
+      previewInsert: () => 'insert preview',
+      previewUpdate: (_ref, _key, patch) => {
+        previews.push(patch);
+        return 'update preview';
+      },
+      previewDelete: () => 'delete preview',
+    };
+  const profile: ConnectionProfile = {
+    id: source.id,
+    name: 'Composite reference',
+    driver: 'postgres',
+    options: {},
+  };
+  const store = createAppStore({
+    connectionService: {
+      list: async () => [profile],
+      open: async () => ok(source),
+      save: async () => {},
+      remove: async () => {},
+    },
+    initial: profile,
+  });
+  await store.getState().init();
+  store.setState({
+    current: task,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }, { name: 'tenant_id' }, { name: 'user_id' }],
+      rows: [[7, 'acme', 1]],
+      truncated: false,
+    },
+    structure: await source.describe(task),
+    structureRelations: [relation],
+    pkColumns: ['id'],
+    gridRow: 0,
+    gridCol: 2,
+  });
+
+  store.getState().beginEdit();
+  for (let tick = 0; tick < 10 && store.getState().referencePicker?.loading; tick += 1) {
+    await Promise.resolve();
+  }
+  expect(store.getState().referencePicker?.index).toBe(0);
+  store.getState().selectReferencePicker(1);
+  await store.getState().chooseReference();
+  expect(previews[0]).toEqual([
+    { column: 'tenant_id', value: 'beta' },
+    { column: 'user_id', value: 9 },
+  ]);
+
+  store.getState().cancelPending();
+  store.setState({ cellView: null });
+  store.getState().beginEdit();
+  await store.getState().clearReferencePicker();
+  expect(previews[1]).toEqual([
+    { column: 'tenant_id', value: null },
+    { column: 'user_id', value: null },
+  ]);
+});
+
 test('beginEdit pretty-seeds a jsonCanonical column with its tokens verbatim', () => {
   const store = editFixture(true);
   store.getState().beginEdit();
   const cv = store.getState().cellView;
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
-  expect(cv.jsonCanonical).toBe(true);
-  expect(cv.seedText.split('\n').length).toBeGreaterThan(1); // pretty, not raw
-  expect(cv.seedText).toContain('12345678901234567890'); // no parse→stringify
+  if (cv.editor.kind !== 'text' || cv.editor.seed.kind !== 'value') {
+    throw new Error('expected text edit');
+  }
+  expect(cv.editor.jsonCanonical).toBe(true);
+  expect(cv.editor.seed.text.split('\n').length).toBeGreaterThan(1); // pretty, not raw
+  expect(cv.editor.seed.text).toContain('12345678901234567890'); // no parse→stringify
 });
 
 test('beginEdit seeds a plain column with the raw value untouched', () => {
@@ -1317,8 +1627,11 @@ test('beginEdit seeds a plain column with the raw value untouched', () => {
   store.getState().beginEdit();
   const cv = store.getState().cellView;
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
-  expect(cv.jsonCanonical).toBe(false);
-  expect(cv.seedText).toBe('{"n":12345678901234567890,"a":[1,2]}');
+  if (cv.editor.kind !== 'text' || cv.editor.seed.kind !== 'value') {
+    throw new Error('expected text edit');
+  }
+  expect(cv.editor.jsonCanonical).toBe(false);
+  expect(cv.editor.seed.text).toBe('{"n":12345678901234567890,"a":[1,2]}');
 });
 
 test('submitEdit with an untouched draft stages nothing and pops back to view', () => {
@@ -1326,7 +1639,8 @@ test('submitEdit with an untouched draft stages nothing and pops back to view', 
   store.getState().beginEdit();
   const cv = store.getState().cellView;
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
-  store.getState().submitEdit(cv.seedText);
+  if (cv.editor.kind !== 'text') throw new Error('expected text edit');
+  store.getState().submitEdit(cv.editor.seed);
   expect(store.getState().mode).toBe('normal'); // no confirm staged
   expect(store.getState().cellView?.mode).toBe('view');
   expect(store.getState().notice).toBe('no change');
@@ -1335,7 +1649,7 @@ test('submitEdit with an untouched draft stages nothing and pops back to view', 
 test('submitEdit rejects malformed JSON on a jsonCanonical column, keeping the draft', () => {
   const store = editFixture(true);
   store.getState().beginEdit();
-  store.getState().submitEdit('{oops');
+  store.getState().submitEdit({ kind: 'value', text: '{oops' });
   expect(store.getState().mode).toBe('normal'); // no confirm staged
   expect(store.getState().cellView?.mode).toBe('edit'); // still editing
   expect(store.getState().error?.message).toContain('JSON');
@@ -1344,7 +1658,7 @@ test('submitEdit rejects malformed JSON on a jsonCanonical column, keeping the d
 test('submitEdit stages a changed, valid draft as an update confirm', () => {
   const store = editFixture(true);
   store.getState().beginEdit();
-  store.getState().submitEdit('{"a": 2}');
+  store.getState().submitEdit({ kind: 'value', text: '{"a": 2}' });
   expect(store.getState().mode).toBe('confirm');
   // The fake source can't render a dialect preview → the readable fallback.
   expect(store.getState().pending?.statement).toContain('update docs set payload');
@@ -1356,7 +1670,7 @@ test('submitEdit targets the cell the edit was seeded from, not the live cursor'
   const store = editFixture(true);
   store.getState().beginEdit();
   store.setState({ gridCol: 0, gridRow: 99 }); // simulate a click elsewhere
-  store.getState().submitEdit('{"a": 2}');
+  store.getState().submitEdit({ kind: 'value', text: '{"a": 2}' });
   expect(store.getState().pending?.statement).toContain('set payload');
   expect(store.getState().pending?.statement).toContain('where id=1');
 });
@@ -1364,7 +1678,7 @@ test('submitEdit targets the cell the edit was seeded from, not the live cursor'
 test('leaving the edit clears a stale validation error', () => {
   const store = editFixture(true);
   store.getState().beginEdit();
-  store.getState().submitEdit('{oops'); // sets the validation error
+  store.getState().submitEdit({ kind: 'value', text: '{oops' }); // sets the validation error
   store.getState().cancelEdit(); // esc back to view
   expect(store.getState().error).toBeNull();
 });
@@ -1377,7 +1691,8 @@ test('a plain column keeps save-always semantics — an untouched draft still st
   store.getState().beginEdit();
   const cv = store.getState().cellView;
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
-  store.getState().submitEdit(cv.seedText);
+  if (cv.editor.kind !== 'text') throw new Error('expected text edit');
+  store.getState().submitEdit(cv.editor.seed);
   expect(store.getState().mode).toBe('confirm');
 });
 
@@ -1426,8 +1741,11 @@ test('a boolean cell edit saves a real boolean, not the draft text', async () =>
   store.getState().beginEdit();
   const cv = store.getState().cellView;
   if (cv?.mode !== 'edit') throw new Error('expected edit mode');
-  expect(cv.seedText).toBe('false');
-  store.getState().submitEdit('true');
+  if (cv.editor.kind !== 'text' || cv.editor.seed.kind !== 'value') {
+    throw new Error('expected text edit');
+  }
+  expect(cv.editor.seed.text).toBe('false');
+  store.getState().submitEdit({ kind: 'value', text: 'true' });
   expect(store.getState().mode).toBe('confirm');
   await store.getState().confirmPending();
   expect(captured).toEqual([[{ column: 'flag', value: true }]]);
@@ -1467,7 +1785,17 @@ test('a boolean cell edit saves a real boolean, not the draft text', async () =>
     error: null,
   });
   store.getState().beginEdit();
-  store.getState().submitEdit('true');
+  const boolEdit = store.getState().cellView;
+  if (boolEdit?.mode !== 'edit' || boolEdit.editor.kind !== 'choice') {
+    throw new Error('expected boolean choices');
+  }
+  expect(boolEdit.editor.choices.map((choice) => choice.value)).toEqual([
+    null,
+    false,
+    true,
+  ]);
+  store.getState().selectCellChoice(2);
+  store.getState().applyCellChoice();
   await store.getState().confirmPending();
   expect(captured[1]).toEqual([{ column: 'flag', value: true }]);
 
@@ -1502,7 +1830,7 @@ test('a boolean cell edit saves a real boolean, not the draft text', async () =>
     error: null,
   });
   store.getState().beginEdit();
-  store.getState().submitEdit('true');
+  store.getState().submitEdit({ kind: 'value', text: 'true' });
   await store.getState().confirmPending();
   expect(captured[2]).toEqual([{ column: 'flag', value: true }]);
 });

@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { test, expect } from 'bun:test';
+import { test, expect, mock } from 'bun:test';
 import { renderTest } from '../../testing/renderTest.ts';
 import { CellView } from '../CellView.tsx';
 import { footerHints, type KeyFlags } from '../../keymap/keymap.ts';
@@ -20,6 +20,9 @@ const flags: KeyFlags = {
   errorAvailable: false,
   filterReturnAvailable: false,
   repairAvailable: false,
+  cellNullAvailable: false,
+  cellEmptyAvailable: false,
+  referenceClearAvailable: false,
 };
 const viewHints = footerHints('cell', flags);
 const editHints = footerHints('cellEdit', flags);
@@ -101,7 +104,9 @@ test('edit mode seeds the textarea with the RAW value (not pretty-printed)', asy
       value={'{"k":"v"}'}
       offset={0}
       mode="edit"
-      seedText={'{"k":"v"}'}
+      seed={{ kind: 'value', text: '{"k":"v"}' }}
+      allowNull
+      allowEmpty
       hints={editHints}
       termRows={16}
       termCols={60}
@@ -115,4 +120,92 @@ test('edit mode seeds the textarea with the RAW value (not pretty-printed)', asy
   expect(frame).not.toContain('"k": "v"'); // NOT the view-mode pretty form
   expect(frame).toContain(editHints); // keymap-generated edit footer
   h.cleanup();
+});
+
+test('typing into an explicit NULL draft turns it into a text value', async () => {
+  const submit = mock(() => {});
+  const h = await mount(
+    16,
+    60,
+    <CellView
+      column="body"
+      value={null}
+      offset={0}
+      mode="edit"
+      seed={{ kind: 'null' }}
+      allowNull
+      allowEmpty
+      hints="^S save · ^N null · ^E empty"
+      termRows={16}
+      termCols={60}
+      onScroll={() => {}}
+      onEditSubmit={submit}
+    />,
+  );
+  await h.flush();
+  expect(h.frame()).toContain('edit · NULL');
+  await h.type('hello');
+  await h.flush();
+  expect(h.frame()).not.toContain('edit · NULL');
+  h.ctrl('s');
+  await h.flush();
+  expect(submit).toHaveBeenCalledWith({ kind: 'value', text: 'hello' });
+  h.cleanup();
+});
+
+test('^N and ^E choose NULL and empty string without sharing a sentinel', async () => {
+  const submitNull = mock(() => {});
+  const nullDraft = await mount(
+    16,
+    60,
+    <CellView
+      column="body"
+      value="memo"
+      offset={0}
+      mode="edit"
+      seed={{ kind: 'value', text: 'memo' }}
+      allowNull
+      allowEmpty
+      hints="^S save · ^N null · ^E empty"
+      termRows={16}
+      termCols={60}
+      onScroll={() => {}}
+      onEditSubmit={submitNull}
+    />,
+  );
+  await nullDraft.flush();
+  nullDraft.ctrl('n');
+  await nullDraft.flush();
+  expect(nullDraft.frame()).toContain('edit · NULL');
+  nullDraft.ctrl('s');
+  await nullDraft.flush();
+  expect(submitNull).toHaveBeenCalledWith({ kind: 'null' });
+  nullDraft.cleanup();
+
+  const submitEmpty = mock(() => {});
+  const emptyDraft = await mount(
+    16,
+    60,
+    <CellView
+      column="body"
+      value={null}
+      offset={0}
+      mode="edit"
+      seed={{ kind: 'null' }}
+      allowNull
+      allowEmpty
+      hints="^S save · ^N null · ^E empty"
+      termRows={16}
+      termCols={60}
+      onScroll={() => {}}
+      onEditSubmit={submitEmpty}
+    />,
+  );
+  await emptyDraft.flush();
+  emptyDraft.ctrl('e');
+  emptyDraft.ctrl('s');
+  await emptyDraft.flush();
+  expect(emptyDraft.frame()).not.toContain('edit · NULL');
+  expect(submitEmpty).toHaveBeenCalledWith({ kind: 'value', text: '' });
+  emptyDraft.cleanup();
 });

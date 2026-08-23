@@ -4,10 +4,9 @@
  *
  *   • view mode: the cell's complete value, structurally formatted (pretty JSON),
  *     scrollable when the value is taller than the panel.
- *   • edit mode: a focused <textarea> seeded with the store-computed `seedText` —
- *     the raw value, pretty-printed only on a jsonCanonical column (where the
- *     store normalizes JSON, so saving can't silently reformat a text column).
- *     Enter remains a newline, so multi-line JSON is editable.
+ *   • edit mode: a focused <textarea> seeded with the store-computed text or an
+ *     explicit NULL state. Canonical JSON alone is pretty-printed; Enter remains
+ *     a newline, so multi-line values stay editable.
  *
  * The panel adapts to the value up to a terminal-relative cap; scrolling never
  * changes its geometry for the same opened value.
@@ -16,15 +15,17 @@
  * rendered footer both come from the keymap; App passes the current `hints`.
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import stringWidth from 'string-width';
 import {
   TextAttributes,
+  type KeyEvent,
   type MouseEvent,
   type TextareaOptions,
   type TextareaRenderable,
 } from '@opentui/core';
 import type { CellValue } from '../../domain/datasource/ResultSet.ts';
+import type { CellTextDraft } from '../app/store.ts';
 import { formatCellValue } from './cellFormat.ts';
 import { wrapByWidth } from './wrapText.ts';
 import { theme, INPUT_CURSOR } from '../theme/theme.ts';
@@ -47,17 +48,24 @@ interface CommonProps {
   termCols: number;
   /** Wheel/trackpad scrolled the value (+1 down / −1 up) — view mode only. */
   onScroll: (delta: number) => void;
-  /** The edit was saved (^S) — the new text to stage as an update. */
-  onEditSubmit: (value: string) => void;
+  /** The edit was saved (^S) — explicit NULL or text to stage as an update. */
+  onEditSubmit: (draft: CellTextDraft) => void;
 }
 
 type Props = CommonProps &
   (
-    | { mode: 'view'; seedText?: never }
+    | {
+        mode: 'view';
+        seed?: never;
+        allowNull?: never;
+        allowEmpty?: never;
+      }
     | {
         mode: 'edit';
-        /** Raw edit seed, or pretty-printed text for a jsonCanonical column. */
-        seedText: string;
+        /** Raw/pretty text or database NULL; the two never share a sentinel. */
+        seed: CellTextDraft;
+        allowNull: boolean;
+        allowEmpty: boolean;
       }
   );
 
@@ -66,7 +74,9 @@ const CellViewImpl = ({
   value,
   offset,
   mode,
-  seedText,
+  seed,
+  allowNull,
+  allowEmpty,
   hints,
   termRows,
   termCols,
@@ -74,12 +84,35 @@ const CellViewImpl = ({
   onEditSubmit,
 }: Props) => {
   const editRef = useRef<TextareaRenderable | null>(null);
+  const initialNull = mode === 'edit' && seed.kind === 'null';
+  const nullDraftRef = useRef(initialNull);
+  const [isNull, setIsNull] = useState(initialNull);
+  const setNullDraft = (next: boolean): void => {
+    nullDraftRef.current = next;
+    setIsNull(next);
+  };
   // Seed the caret at the end of the value so typing appends (matching the old
   // inline editor); only relevant while editing.
   useEffect(() => {
     const ta = editRef.current;
     if (mode === 'edit' && ta) ta.cursorOffset = ta.plainText.length;
   }, [mode]);
+
+  const handleEditKey = (event: KeyEvent): void => {
+    const textarea = editRef.current;
+    if (!textarea || !event.ctrl) return;
+    if (event.name === 'n' && allowNull) {
+      setNullDraft(true);
+      textarea.setText('');
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (event.name === 'e' && allowEmpty) {
+      setNullDraft(false);
+      textarea.setText('');
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
 
   const { type, lines } = useMemo(() => formatCellValue(value), [value]);
   const availableWidth = Math.max(1, termCols - 2);
@@ -123,16 +156,29 @@ const CellViewImpl = ({
       <Overlay termRows={termRows} termCols={termCols} width={width} height={height} borderColor={theme.magenta}>
         {titleRow(
           <span fg={theme.magenta} attributes={TextAttributes.BOLD}>
-            {'   edit'}
+            {`   edit${isNull ? ' · NULL' : ''}`}
           </span>,
         )}
         <textarea
           ref={editRef}
-          initialValue={seedText}
+          initialValue={seed.kind === 'value' ? seed.text : ''}
+          placeholder={isNull ? 'NULL — type to replace' : null}
           focused
           keyBindings={CELL_EDIT_KEYBINDINGS}
           wrapMode="word"
-          onSubmit={() => onEditSubmit(editRef.current?.plainText ?? '')}
+          onKeyDown={handleEditKey}
+          onContentChange={() => {
+            if (nullDraftRef.current && (editRef.current?.plainText ?? '') !== '') {
+              setNullDraft(false);
+            }
+          }}
+          onSubmit={() =>
+            onEditSubmit(
+              nullDraftRef.current
+                ? { kind: 'null' }
+                : { kind: 'value', text: editRef.current?.plainText ?? '' },
+            )
+          }
           textColor={theme.cyan}
           cursorStyle={INPUT_CURSOR}
           cursorColor={theme.accent}

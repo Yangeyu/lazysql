@@ -55,7 +55,7 @@ import { createRowInsertSlice, type RowInsertDraft } from './slices/rowInsert.ts
 import { createReferencePickerSlice } from './slices/referencePicker.ts';
 import type {
   ReferenceChoice,
-  ReferencePickerOwner,
+  ReferencePickerRequest,
   ReferencePickerState,
 } from './referencePicker.ts';
 import type {
@@ -222,9 +222,37 @@ export interface Pending {
   readonly cancel?: () => void;
 }
 
-/** The full-cell inspector overlay: one self-contained slice. It is either
- *  *viewing* the value (scrollable, read-only) or *editing* it (a focused
- *  textarea) — a discriminated union, not an `isEditing` flag. */
+/** Explicit text-edit value state: database NULL never aliases the empty text. */
+export type CellTextDraft =
+  | { readonly kind: 'null' }
+  | { readonly kind: 'value'; readonly text: string };
+
+export interface CellValueChoice {
+  readonly label: string;
+  readonly value: CellValue;
+}
+
+export type CellEditor =
+  | {
+      readonly kind: 'text';
+      readonly seed: CellTextDraft;
+      /** The column stores canonical JSON: value drafts are formatted and
+       * validated, while an explicit NULL remains a distinct valid state. */
+      readonly jsonCanonical: boolean;
+      readonly allowNull: boolean;
+      readonly allowEmpty: boolean;
+    }
+  | {
+      readonly kind: 'choice';
+      readonly source: 'boolean' | 'enum';
+      readonly choices: readonly CellValueChoice[];
+      readonly query: string;
+      /** Highlight within the filtered choices. */
+      readonly index: number;
+    };
+
+/** The full-cell inspector overlay: one self-contained slice. Editing selects
+ * one editor shape from declared field facts instead of accumulating flags. */
 export type CellInspect =
   | {
       readonly mode: 'view';
@@ -239,19 +267,9 @@ export type CellInspect =
       readonly value: CellValue;
       /** Carried through the edit so esc restores the view's scroll position. */
       readonly offset: number;
-      /** The text the edit <textarea> was seeded with — the raw value, or its
-       *  pretty-printed form on a jsonCanonical column. submitEdit compares the
-       *  draft against it to skip no-op saves. */
-      readonly seedText: string;
-      /** The column stores canonical JSON (adapter-declared): the seed was
-       *  pretty-printed and the draft is validated as JSON before staging. */
-      readonly jsonCanonical: boolean;
-      /** true when the column is declared boolean (adapter-declared, from the
-       *  cached describe): the draft rebinds as a real boolean on save.
-       *  undefined otherwise — including a describe WITHOUT the marker, which
-       *  is not evidence of "not boolean" (schemaless sources infer columns by
-       *  sampling) — so the save falls back on the edited value's own type. */
-      readonly boolColumn: true | undefined;
+      /** The table targeted by the frozen row key. */
+      readonly ref: ObjectRef;
+      readonly editor: CellEditor;
       /** The primary-key locator of the row being edited, frozen at beginEdit —
        *  the grid under the overlay stays mouse-reachable, so the live cursor
        *  at save time may no longer be this cell. */
@@ -299,7 +317,7 @@ export interface AppState {
   /** Relational row-insert draft, or null outside the insert overlay. Its
    *  declared-enum fields may carry an open value picker (`picker`). */
   rowInsert: RowInsertDraft | null;
-  /** Shared parent-record selector, opened by Quick Add or Ask AI. */
+  /** Shared parent-record selector, opened by Quick Add, Ask AI or cell edit. */
   referencePicker: ReferencePickerState | null;
   objects: ObjectRef[];
   // ── sidebar tree ──
@@ -565,8 +583,12 @@ export interface AppState {
   restoreFilter: () => Promise<void>;
   beginEdit: () => void;
   cancelEdit: () => void;
-  /** Stage the cell edit typed in the native input as a pending confirm. */
-  submitEdit: (value: string) => void;
+  /** Stage a NULL-aware text edit as a pending confirm. */
+  submitEdit: (draft: CellTextDraft) => void;
+  moveCellChoice: (delta: number) => void;
+  selectCellChoice: (index: number) => void;
+  setCellChoiceQuery: (query: string) => void;
+  applyCellChoice: () => void;
   beginDelete: () => void;
   beginInsert: () => void;
   cancelInsert: () => void;
@@ -593,7 +615,7 @@ export interface AppState {
   /** Open the parent-row picker; `preselect` (the currently bound key values,
    *  in refColumns order) makes a reopened picker land on that exact row. */
   openReferencePicker: (
-    owner: ReferencePickerOwner,
+    request: ReferencePickerRequest,
     relation: Relation,
     preselect?: readonly CellValue[] | null,
   ) => Promise<void>;
@@ -604,6 +626,7 @@ export interface AppState {
   setReferenceQuery: (query: string) => void;
   applyReferenceSearch: () => void;
   cancelReferencePicker: () => void;
+  clearReferencePicker: () => Promise<void>;
   chooseReference: () => Promise<void>;
   applyAssistantReference: (choice: ReferenceChoice) => Promise<void>;
   submitInsert: () => void;

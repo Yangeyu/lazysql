@@ -85,17 +85,24 @@ export const relationForInputNeed = (
   return matches.length === 1 ? matches[0] ?? null : null;
 };
 
-export type ReferencePickerOwner =
-  | { readonly kind: 'rowInsert'; readonly fieldIndex: number }
-  | { readonly kind: 'assistant'; readonly question: string };
-
 export interface ReferenceChoice {
   readonly relation: Relation;
   readonly values: readonly { readonly column: string; readonly value: CellValue }[];
 }
 
+/** Consumer-supplied completion commands keep the picker independent from the
+ * form, AI and cell-edit workflows that reuse it. */
+export interface ReferencePickerRequest {
+  /** Optional context shown above the rows, such as an AI clarification. */
+  readonly prompt?: string;
+  readonly onChoose: (choice: ReferenceChoice) => void | Promise<void>;
+  /** Optional explicit NULL/clear action for a nullable cell relation. */
+  readonly onClear?: () => void | Promise<void>;
+  readonly onCancel?: () => void | Promise<void>;
+}
+
 export interface ReferencePickerState {
-  readonly owner: ReferencePickerOwner;
+  readonly request: ReferencePickerRequest;
   readonly relation: Relation;
   readonly phase: 'list' | 'search';
   readonly query: string;

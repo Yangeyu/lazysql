@@ -1,8 +1,7 @@
 /**
- * ReferencePicker row shape: the declared key (what ⏎ actually binds) leads,
- * the human-readable label follows and gives way when the row runs out of
- * width; rows without a readable column (or whose label IS the key) show the
- * key alone.
+ * ReferencePicker row shape: the human-readable label leads; the declared key
+ * (what ⏎ binds) follows when width allows. Rows without a readable column (or
+ * whose label IS the key) show the key alone.
  */
 
 import { test, expect } from 'bun:test';
@@ -18,7 +17,7 @@ const relation = {
 };
 
 const state = (over: Partial<ReferencePickerState> = {}): ReferencePickerState => ({
-  owner: { kind: 'rowInsert', fieldIndex: 0 },
+  request: { onChoose: () => {} },
   relation,
   phase: 'list',
   query: '',
@@ -53,12 +52,12 @@ const render = (picker: ReferencePickerState) => renderTest(
   { width: 96, height: 24 },
 );
 
-test('the key leads the row; the readable label follows it', async () => {
+test('the readable label leads the row; the bound key follows it', async () => {
   const h = await render(state());
   await h.flush();
   const frame = await h.waitForFrame((f) => f.includes('0e0f5153'));
-  expect(frame).toContain('0e0f5153-2415-4663-9141-a1b2 · 根据brief竞品分析');
-  expect(frame).not.toContain('根据brief竞品分析 · 0e0f5153');
+  expect(frame).toContain('根据brief竞品分析 · 0e0f5153-2415-4663-9141-a1b2');
+  expect(frame).not.toContain('0e0f5153-2415-4663-9141-a1b2 · 根据brief竞品分析');
   h.cleanup();
 });
 

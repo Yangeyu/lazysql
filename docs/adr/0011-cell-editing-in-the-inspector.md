@@ -32,8 +32,8 @@ view 面会美化 JSON;edit 面**按原始值编辑**(`cellEditText`,不美化)�
 
 1. **编辑从状态栏变成浮层**:短标量的快速改动多一个浮层,但换来一个面统一读写、且能处理任意大小的值——一致性优先。
 1a. **进编辑多一次按键**:原来 grid `e` 一键直改,现在 `⏎ → e` 两键。刻意为之——被编辑的多是 JSON/长文本(本 ADR 的动因),本就该先看清再改;换来单一入口 + `esc` 单层弹栈的干净心智模型。
-2. **`null` 与空串不可区分**:`null` 种子为空草稿,保存即空串(沿用旧行内编辑的同一局限,未回退)。
-3. **`json/jsonb` 列按类型美化编辑**:v1 一律编辑原始值;"按列类型对 JSON 列美化编辑(DB 本就归一化,无重排风险)"是 type 感知的后续。
+2. ~~**`null` 与空串不可区分**~~：已由 2026-08-22 补记中的判别草稿解决，`NULL` 与 `''` 不再共用空文本哨兵。
+3. ~~**`json/jsonb` 列按类型美化编辑**~~：已由 2026-07-03 补记中的 `jsonKind` 声明解决。
 4. **超大值**:`$EDITOR` 外部编辑(挂起 TUI 调起 vim)是 power-user 的后续方向,不在本 ADR。
 
 ## 结论
@@ -47,3 +47,15 @@ view 面会美化 JSON;edit 面**按原始值编辑**(`cellEditText`,不美化)�
 - **词法级 pretty-printer**(`prettyJson`):只在 token 之间重排空白,token 原样搬运——`JSON.parse→stringify` 会写坏 2^53 以上的大数、解掉转义,故弃用;view 面同步换用。**端到端边界**:PG `jsonb` / MySQL `json` 由驱动(postgres.js / mysql2)先解析成 JS 对象、`normalizeCell` 再 stringify,大数在进 UI 之前就已按 JS number 归一——formatter 的保真只对**以字符串抵达的 JSON**(TEXT 列、SQLite)端到端成立;根治需驱动层 json-as-string(后续项)。
 - **`ColumnDef.jsonCanonical`**(adapter 声明,「存储不保留 JSON 文本格式」):PG `jsonb`、MySQL `json` 标记之;PG `json` 保留原文**刻意不标**,Mongo 写回是字符串原样存(`patchToDoc` 不解析)也不标。标记列的编辑种子自动美化、保存前先验 JSON、与种子全等的保存视为 no-op 不落 UPDATE。列类型来自打开对象时已缓存的 describe(`structure`);自由查询无此元数据 → 维持原始值编辑。
 - **手动格式化(`^R`)曾实现后移除**:非白名单来源(text 列 / SQLite / 自由查询)本可显式按键重排,从简砍掉——它需要一条「命令经 store 状态传给 widget」的信号通道(`formatSeq`),复杂度与收益不配。若将来需要,先补 store 侧草稿镜像(照 ADR 0010 §2 的 reconcile 形状)再做,不走信号计数器。
+
+## 补记（2026-08-22）：schema-aware editor 与显式 NULL
+
+入口与确认栈保持不变（`grid → ⏎ → view → e → editor → exact UPDATE confirm`），edit 子态从单一 textarea 扩为由 adapter 声明事实选择的 `CellEditor = text | choice`：
+
+- 普通文本与 JSON 仍用原生多行 `<textarea>`；草稿改成 `null | value(text)` 判别联合。可空列以 `^N` 选择数据库 `NULL`，以 `^E` 选择空字符串，输入非空文本才从 NULL 状态切回 value，二者不再共享哨兵。
+- `enumValues` 与 `valueKind:'boolean'` 使用可搜索闭集选择器；nullable 列把 NULL 作为同一闭集里的显式选项。选择器与 Quick Add 共用过滤、索引钳制和渲染组件，避免两套交互漂移。
+- 命中声明外键时复用共享 `referencePicker`。父行以安全的人类标签优先、声明键为次；真正写回只取 `refColumns`，复合外键的全部 child column 组成一个 `RowPatch`，不能只改其中一格。全部 child column 可空时，`^N` 整组清 NULL。
+- `insertBehavior:'generated'` 在没有独立 update 语义前 fail closed 为只读；无可靠列事实时保守退回文本编辑，不从 `dataType` 字符串猜控件。
+- picker 接受调用者注入的完成命令，只负责返回声明键；Quick Add、Ask AI 和 cell edit 的后续动作留在各自 slice，不在共享组件里增长消费者分支。
+
+写回端口、事务与二次确认未变；所有编辑器都冻结打开时的 object ref 与 row key，再走同一个 `RowPatch → previewUpdate → y/n → updateRow` 路径。

@@ -64,6 +64,7 @@ const contextBadge = (context: KeyContext): { label: string; bg: string } => {
     case 'cell':
       return { label: 'CELL', bg: theme.cyan };
     case 'cellEdit':
+    case 'cellChoice':
       return { label: 'EDIT', bg: theme.magenta };
     case 'treeFilter':
       return { label: 'filter', bg: theme.yellow };

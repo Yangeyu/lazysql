@@ -298,7 +298,8 @@ interface KeyBinding {
 
 `footerHints`/`helpGroups` 与唯一派发器 `dispatchKey` **读同一批行**，所以一个键定义一次，
 footer、帮助、真实行为永不漂移。`deriveContext(state)` 是「在哪个上下文」的唯一纯函数。
-`App` 的输入处理器退为一行 `useKeyboard(k => dispatchKey(store.getState(), k, { quit }))`。
+`App` 的键位处理器退为一行 `useKeyboard(k => dispatchKey(store.getState(), k, env))`；独立的 bracketed-paste
+事件同样只做 `usePaste(e => dispatchPaste(store.getState(), e))` 委派。
 `actionEntries` 也从当前上下文 + 全局 binding 派生 F1 列表；palette 只保存查询和选择索引，不复制命令。
 
 文本输入用 OpenTUI **原生 widget**（过滤 / Quick Add / NL ask 用 `<input>`，单元格与 SQL 编辑器用多行
@@ -309,7 +310,8 @@ footer、帮助、真实行为永不漂移。`deriveContext(state)` 是「在哪
 其中 `match` 可省略而 `run` 保留，使 native widget 的提交命令仍可由 F1 执行。SQL 面板的鼠标边界跟随档位：收起回显条只参与文本选择与复制，不改变 pane
 focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input），Ask input 自己持有其鼠标事件；拖拽仍可
 选择/复制，且不改变展开档位。Data/DDL tab、网格表头与补全候选的鼠标事件只调用既有 store action，
-不维护平行状态。连接表单仍用 append-only 渲染。
+不维护平行状态。连接表单的密码字段仍用 append-only 掩码渲染；`dispatchKey` 与 `dispatchPaste` 都汇入同一个
+`connFormInsert(text)`，其他字段的粘贴仍完全归原生 widget。
 
 收益：① footer/帮助自动生成且永不漂移；② 派发是纯逻辑、脱离终端可测；③ 光标 / 编辑（undo、词操作、选区）
 由经验证的原生内核提供，不自造轮子。
@@ -317,12 +319,12 @@ focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input）�
 ### 6.3 状态流（单向数据流）
 
 ```
-键位/输入 ──▶ dispatchKey(按 context 查表) ──▶ store action / 用例 ──▶ 更新 Zustand store
-                                                                        │
-   OpenTUI 组件 ◀── selector/ViewModel 派生视图状态 ◀────────────────────┘
+键位/输入 ──▶ dispatchKey/dispatchPaste ──▶ store action / 用例 ──▶ 更新 Zustand store
+                                                                    │
+   OpenTUI 组件 ◀── selector/ViewModel 派生视图状态 ◀────────────────┘
 ```
 
-原生输入 widget 自持编辑态并用事件镜像必要状态；连接表单是唯一仍由 dispatcher 路由字符的上下文。
+原生输入 widget 自持编辑态并用事件镜像必要状态；连接表单的密码字段是唯一仍由 dispatcher 路由键入与粘贴文本的输入面。
 AI 生成的 INSERT 经 `^G → SqlGenerator → SQL editor` 主路径供用户审阅，绝不自动执行；声明外键缺少父记录
 时先经过共享 `referencePicker` slice。该 slice 只浏览父记录并返回声明键，完成动作由调用者注入，因此 Quick Add、
 Ask AI 澄清与 cell edit 复用同一选择器而无需在选择器内按消费者分支。离线 Quick Add 的 `rowInsert` slice 按来源持有字段：database 默认省略，

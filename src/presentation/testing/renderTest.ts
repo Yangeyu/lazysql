@@ -26,6 +26,8 @@ export interface TestHandle {
   press: (key: string, mods?: Mods) => void;
   /** Type a run of text (each character as its own key event). */
   type: (text: string) => Promise<void>;
+  /** Paste text through the terminal's bracketed-paste protocol. */
+  paste: (text: string) => Promise<void>;
   enter: () => void;
   esc: () => void;
   tab: () => void;
@@ -72,6 +74,7 @@ export const renderTest = async (
     frame: () => t.captureCharFrame(),
     press: (key, mods) => t.mockInput.pressKey(key, mods),
     type: (text) => t.mockInput.typeText(text),
+    paste: (text) => t.mockInput.pasteBracketedText(text),
     enter: () => t.mockInput.pressEnter(),
     esc: () => t.mockInput.pressEscape(),
     tab: () => t.mockInput.pressTab(),

@@ -256,7 +256,7 @@ Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` 
 | `⏎` | Save — or press the focused button |
 | `esc` | Cancel |
 
-Port/DB fields accept digits only; required fields are validated on save (the error names the field). Everything is also clickable.
+Port/DB fields accept digits only; required fields are validated on save (the error names the field). Everything is also clickable. Terminal paste works in every field (including `Cmd+V` on macOS); the Password value stays masked until `^R` reveals it.
 
 Paste a connection URL (`postgres://`, `mysql://`, `mongodb://`, `redis://`) into the **URL** row and press `⏎` to fill the whole form — driver, host, port, user, password and database are split out automatically; a name you typed is kept. `mongodb+srv` and `rediss` URLs are not supported by the form (use the `url` option in `connections.yml`).
 

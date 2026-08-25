@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo } from 'react';
-import { useKeyboard, useRenderer, useTerminalDimensions } from '@opentui/react';
+import { useKeyboard, usePaste, useRenderer, useTerminalDimensions } from '@opentui/react';
 import { useApp, useStoreApi } from './context.ts';
 import { Sidebar } from '../components/Sidebar.tsx';
 import { ResultsPanel } from '../components/ResultsPanel.tsx';
@@ -29,6 +29,7 @@ import {
   deriveContext,
   deriveKeyFlags,
   dispatchKey,
+  dispatchPaste,
 } from '../keymap/keymap.ts';
 import { errorDialogShowing } from './appError.ts';
 import { computeLayout } from './layout.ts';
@@ -126,10 +127,9 @@ export const App = ({ clipboard }: AppProps) => {
     store.getState().resetDialogScroll();
   }, [store, error, pending]);
 
-  // All key handling is one delegation to the keymap dispatcher: it reads the
-  // live store state, derives the active context, and runs the matching binding.
-  // Native inputs own text editing; the connection form remains the one explicit
-  // character-routing context. Quitting the renderer
+  // Input handling delegates to the dispatchers: they read live store state,
+  // derive the active context, and route keys plus the masked field's paste.
+  // Native inputs own all other text editing. Quitting the renderer
   // and writing the clipboard are the effects the store doesn't own, so they're
   // passed in.
   const dispatchEnv = useMemo(
@@ -143,6 +143,7 @@ export const App = ({ clipboard }: AppProps) => {
   useKeyboard((key) =>
     dispatchKey(store.getState(), key, dispatchEnv),
   );
+  usePaste((event) => dispatchPaste(store.getState(), event));
 
   // Clamp the user's chosen width so the grid always keeps a usable minimum,
   // however narrow the terminal — the sidebar can't eat the whole screen.

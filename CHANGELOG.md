@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.35](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.35) - 2026-08-25
+
+### Bug Fixes
+
+- **tui:** Support password paste in connection form ([4f260de](https://github.com/Yangeyu/lazysql/commit/4f260de0cea29b5682877cd64472582e7c82aff3))
+
 ## [0.1.34](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.34) - 2026-08-23
 
 ### Features

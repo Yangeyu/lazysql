@@ -34,8 +34,8 @@ test('columns are marked from driver-reported types, per dialect', async () => {
     new PostgresDialect(),
   );
   expect(pg).toEqual([
-    { name: 'a', jsonKind: 'canonical' },
-    { name: 'b', jsonKind: 'verbatim' },
+    { name: 'a', dataType: 'jsonb', jsonKind: 'canonical' },
+    { name: 'b', dataType: 'json', jsonKind: 'verbatim' },
     { name: 'c' },
   ]);
 
@@ -43,13 +43,19 @@ test('columns are marked from driver-reported types, per dialect', async () => {
     { columns: ['a', 'b'], columnTypes: ['json', 'varchar'], rows: [] },
     new MySqlDialect(),
   );
-  expect(my).toEqual([{ name: 'a', jsonKind: 'canonical' }, { name: 'b' }]);
+  expect(my).toEqual([
+    { name: 'a', dataType: 'json', jsonKind: 'canonical' },
+    { name: 'b', dataType: 'varchar' },
+  ]);
 
   const lite = await columnsOfQuery(
     { columns: ['a', 'b'], columnTypes: ['JSON', 'TEXT'], rows: [] },
     new SqliteDialect(),
   );
-  expect(lite).toEqual([{ name: 'a', jsonKind: 'verbatim' }, { name: 'b' }]);
+  expect(lite).toEqual([
+    { name: 'a', dataType: 'JSON', jsonKind: 'verbatim' },
+    { name: 'b', dataType: 'TEXT' },
+  ]);
 });
 
 test('a driver without result metadata degrades to untyped columns', async () => {
@@ -58,4 +64,52 @@ test('a driver without result metadata degrades to untyped columns', async () =>
     new PostgresDialect(),
   );
   expect(cols).toEqual([{ name: 'a' }]); // no metadata → no marker, never a guess
+});
+
+test('columns carry portable temporal semantics from each dialect', async () => {
+  const pg = await columnsOfQuery(
+    {
+      columns: ['occurred_at', 'scheduled_at', 'birthday', 'starts_at'],
+      columnTypes: [
+        'timestamp with time zone',
+        'timestamp without time zone',
+        'date',
+        'time without time zone',
+      ],
+      rows: [],
+    },
+    new PostgresDialect(),
+  );
+  expect(pg).toEqual([
+    { name: 'occurred_at', dataType: 'timestamp with time zone', temporalKind: 'instant' },
+    { name: 'scheduled_at', dataType: 'timestamp without time zone', temporalKind: 'localDateTime' },
+    { name: 'birthday', dataType: 'date', temporalKind: 'date' },
+    { name: 'starts_at', dataType: 'time without time zone', temporalKind: 'time' },
+  ]);
+
+  const my = await columnsOfQuery(
+    {
+      columns: ['created_at', 'scheduled_at'],
+      columnTypes: ['timestamp', 'datetime'],
+      rows: [],
+    },
+    new MySqlDialect(),
+  );
+  expect(my).toEqual([
+    { name: 'created_at', dataType: 'timestamp', temporalKind: 'instant' },
+    { name: 'scheduled_at', dataType: 'datetime', temporalKind: 'localDateTime' },
+  ]);
+
+  const lite = await columnsOfQuery(
+    {
+      columns: ['created_at', 'birthday'],
+      columnTypes: ['DATETIME', 'DATE'],
+      rows: [],
+    },
+    new SqliteDialect(),
+  );
+  expect(lite).toEqual([
+    { name: 'created_at', dataType: 'DATETIME', temporalKind: 'localDateTime' },
+    { name: 'birthday', dataType: 'DATE', temporalKind: 'date' },
+  ]);
 });

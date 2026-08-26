@@ -1,7 +1,8 @@
 /**
- * RowFormatter — serialize a ResultSet incrementally so exports stream: `begin`
- * once (header / opening), `rows` per chunk, `end` once (closing). Pure over the
- * domain ResultSet types (no IO); an Exporter port writes the returned strings.
+ * RowFormatter — serialize a ResultSet incrementally for exports and other
+ * whole-row outputs: `begin` once (header / opening), `rows` per chunk, `end`
+ * once (closing). Pure over the domain ResultSet types (no IO); the caller owns
+ * the output port.
  *
  * Instances are SINGLE-USE and STATEFUL across their begin → rows* → end
  * lifecycle (JSON tracks whether a separating comma is due). Take a fresh one per
@@ -88,6 +89,23 @@ const jsonDocument = (s: string): unknown => {
   }
 };
 
+const jsonValue = (value: CellValue, column: ColumnMeta): unknown =>
+  column.jsonKind && typeof value === 'string'
+    ? jsonDocument(value)
+    : jsonScalar(value);
+
+/** A pretty, position-preserving JSON projection of one record. `fields` stays
+ * ordered and admits duplicate names, unlike an object keyed by column name. */
+export const formatRecordJson = (
+  columns: readonly ColumnMeta[],
+  row: Row,
+): string => JSON.stringify({
+  fields: columns.map((column, index) => ({
+    name: column.name,
+    value: jsonValue(row[index] ?? null, column),
+  })),
+}, null, 2);
+
 /** One row as a JSON object keyed by column name — the shared serialization for
  *  the single-table array and the combined per-table arrays. Only a column
  *  DECLARED as JSON (`ColumnMeta.jsonKind`) nests; text that merely looks like
@@ -96,7 +114,7 @@ const jsonObject = (row: Row, columns: readonly ColumnMeta[]): string => {
   const obj: Record<string, unknown> = {};
   columns.forEach((c, i) => {
     const v = row[i] ?? null;
-    obj[c.name] = c.jsonKind && typeof v === 'string' ? jsonDocument(v) : jsonScalar(v);
+    obj[c.name] = jsonValue(v, c);
   });
   return JSON.stringify(obj);
 };

@@ -9,6 +9,11 @@ import type { JsonKind } from './schema.ts';
 
 export type CellValue = string | number | boolean | null | bigint | Uint8Array;
 
+/** Portable temporal semantics declared by an adapter. Only `instant` is
+ * anchored on the global timeline and may be projected into another timezone;
+ * the other kinds are wall-clock values whose fields must stay unchanged. */
+export type TemporalKind = 'instant' | 'localDateTime' | 'date' | 'time';
+
 export interface ColumnMeta {
   readonly name: string;
   /** Source-declared type when known (drives formatting/alignment). */
@@ -18,6 +23,9 @@ export interface ColumnMeta {
    *  browse and query paths carry the same fact. JSON export nests such cells
    *  as native JSON instead of emitting their text as an escaped string. */
   readonly jsonKind?: JsonKind;
+  /** Cross-source time meaning. Presentation may localize `instant`; it must
+   * never assign an offset to the three wall-clock kinds. */
+  readonly temporalKind?: TemporalKind;
 }
 
 /** A row is a positional array of cells aligned to `columns`. */

@@ -51,8 +51,10 @@ SQL 适配器用事务保证「affected===1 才提交」，KV/文档适配器用
    Redis 是游标（SCAN）/扁平键空间，当前用 `KEYS` 取回后**内存切片**近似（封顶 `MAX_KEYS`，
    超出置 `truncated`）。这是 dev 工具尺度下的务实取舍；未来的 `Streamable`/游标能力能更好服务 Redis。
 2. **值投影**：富值（ObjectId、Date、嵌套文档、Redis 哈希/列表）必须在**适配器层**压平到
-   `CellValue` 标量联合（ObjectId→hex、Date→ISO、嵌套→JSON、集合类→`(type: N)` 摘要）。层次正确，
-   但代价是网格里嵌套数据呈现为 JSON/摘要，单元格编辑器不支持改嵌套字段（只读式呈现）。
+   `CellValue` 标量联合（ObjectId→hex、Date→ISO、嵌套→JSON、集合类→`(type: N)` 摘要）。时间列另由
+   `ColumnMeta.temporalKind` 携带 `instant | localDateTime | date | time` 语义；SQL driver 保留无时区 date/time
+   的 wire text，只有全局时间点可在检查器中附加本机时区投影。层次正确，但代价是网格里嵌套数据呈现为
+   JSON/摘要，单元格编辑器不支持改嵌套字段（只读式呈现）。
 3. **Bun/bson 兼容**：`mongodb` 依赖的 `bson` 在加载期调用 Bun 未实现的 `v8` API，需一个 preload
    shim（`scripts/bun-v8-shim.ts`，经 `bunfig.toml`）。与抽象无关，但属于真实工程成本。
 

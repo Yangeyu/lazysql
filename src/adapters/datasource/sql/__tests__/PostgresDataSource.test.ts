@@ -193,6 +193,23 @@ pgTest('ad-hoc query columns carry jsonKind from the wire types', async () => {
   expect(kind('txt')).toBeUndefined(); // text that looks like JSON stays untyped
 });
 
+pgTest('temporal results preserve wall-clock text and mark only timestamptz as an instant', async () => {
+  const rs = await asQueryable(source)!.execute(
+    sql(`SELECT
+      TIMESTAMPTZ '2026-08-27 02:30:00+00' AS occurred_at,
+      TIMESTAMP '2026-08-27 02:30:00' AS scheduled_at,
+      DATE '2026-08-27' AS birthday`),
+  );
+  expect(rs.columns.map((column) => [column.dataType, column.temporalKind])).toEqual([
+    ['timestamp with time zone', 'instant'],
+    ['timestamp without time zone', 'localDateTime'],
+    ['date', 'date'],
+  ]);
+  expect(rs.rows[0]?.[0]).toBe('2026-08-27T02:30:00.000Z');
+  expect(rs.rows[0]?.[1]).toBe('2026-08-27 02:30:00');
+  expect(rs.rows[0]?.[2]).toBe('2026-08-27');
+});
+
 pgTest('a still-referenced delete throws a coded QueryError the dialect classifies', async () => {
   // End-to-end through the real driver: the FK error must keep its SQLSTATE +
   // detail across the transactional write path (tx.execute wraps like execute),

@@ -369,20 +369,31 @@ const throwIfAborted = (signal?: AbortSignal): void => {
 };
 
 /** The single place a SQL ResultSet is born: positional rows normalize to
- *  CellValue, and — when the driver reports column types — each column gets its
- *  declared-JSON marker via the dialect. Every consumer (browse, ad-hoc query,
- *  export, grid) sees the same typed columns; none re-derives the fact. */
-const toResultSet = (raw: RawResult, dialect: Dialect): ResultSet => ({
-  shape: 'tabular',
-  columns: raw.columns.map((name, i) => {
-    const dataType = raw.columnTypes?.[i];
+ *  CellValue, and driver type names become portable column facts through the
+ *  dialect. Every consumer (browse, query, export, grid) sees the same facts;
+ *  none re-derives an engine's vocabulary. */
+const toResultSet = (raw: RawResult, dialect: Dialect): ResultSet => {
+  const columns = raw.columns.map((name, index) => {
+    const dataType = raw.columnTypes?.[index] ?? undefined;
     const jsonKind = dataType ? dialect.jsonKindOfType(dataType) : undefined;
-    return jsonKind ? { name, jsonKind } : { name };
-  }),
-  rows: raw.rows.map((r) => r.map(normalizeCell)),
-  affected: raw.affected,
-  truncated: false,
-});
+    const temporalKind = dataType
+      ? dialect.temporalKindOfType(dataType)
+      : undefined;
+    return {
+      name,
+      ...(dataType ? { dataType } : {}),
+      ...(jsonKind ? { jsonKind } : {}),
+      ...(temporalKind ? { temporalKind } : {}),
+    };
+  });
+  return {
+    shape: 'tabular',
+    columns,
+    rows: raw.rows.map((row) => row.map(normalizeCell)),
+    affected: raw.affected,
+    truncated: false,
+  };
+};
 
 export const normalizeCell = (v: unknown): CellValue => {
   if (v === undefined || v === null) return null;

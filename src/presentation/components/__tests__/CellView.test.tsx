@@ -65,6 +65,30 @@ test('pretty-prints a JSON cell with column + type header', async () => {
   h.cleanup();
 });
 
+test('view mode annotates an instant with local time', async () => {
+  const h = await mount(
+    12,
+    100,
+    <CellView
+      column="created_at"
+      value="2026-08-27T02:30:00.000Z"
+      temporalKind="instant"
+      offset={0}
+      mode="view"
+      hints={viewHints}
+      termRows={12}
+      termCols={100}
+      onScroll={() => {}}
+      onViewport={() => {}}
+      onEditSubmit={() => {}}
+    />,
+  );
+  await h.flush();
+
+  expect(h.frame()).toContain('2026-08-27T02:30:00.000Z  (local ');
+  h.cleanup();
+});
+
 test('windows a tall value and shows a "more" indicator', async () => {
   const value = Array.from({ length: 50 }, (_, i) => `line-${i}`).join('\n');
   const onViewport = mock((_maxScroll: number) => {});

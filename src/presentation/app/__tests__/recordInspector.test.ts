@@ -73,6 +73,27 @@ test('query records number rows inside the result instead of reusing a browse pa
   expect(opened?.kind === 'record' ? opened.rowNumber : null).toBe(2);
 });
 
+test('openCell freezes the selected column temporal semantics', () => {
+  const store = createAppStore({ connectionService: service });
+  store.setState({
+    gridRow: 0,
+    gridCol: 0,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'created_at', temporalKind: 'instant' }],
+      rows: [['2026-08-27T02:30:00.000Z']],
+      truncated: false,
+    },
+  });
+
+  store.getState().openCell();
+  expect(store.getState().inspector).toMatchObject({
+    kind: 'cell',
+    column: 'created_at',
+    temporalKind: 'instant',
+  });
+});
+
 test('inspector scrolling clamps to the reported viewport', () => {
   const store = createAppStore({ connectionService: service });
   store.setState({

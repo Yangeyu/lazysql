@@ -132,8 +132,8 @@ UI 只问能力，不问类型 —— 这是「未来可演进」的根。
 ```ts
 // domain/datasource/ResultSet.ts
 interface ResultSet {
-  columns: ColumnMeta[]        // 名称、声明类型、可空、是否主键
-  rows: Row[]                  // Row = 有序值数组 + 按列名索引
+  columns: ColumnMeta[]        // 名称、声明类型、JSON / 时间语义
+  rows: Row[]                  // 与 columns 按位置对齐的有序值数组
   shape: 'tabular' | 'document' | 'keyvalue'   // 决定 UI 渲染策略
   affected?: number
   truncated: boolean           // 是否被分页/游标截断
@@ -143,6 +143,11 @@ interface ResultSet {
 - SQL → `tabular`，直接进数据网格。
 - Mongo 文档 → `document`，网格按投影列展平 + 可展开为树。
 - Redis → `keyvalue`，专用渲染。
+
+adapter 在 `ResultSet` 诞生处把引擎类型归一为可移植列事实：`jsonKind` 区分声明 JSON 的写回/导出语义，
+`temporalKind = instant | localDateTime | date | time` 区分全局时间点与墙上时间。只有 `instant`（或值本身带明确
+offset 的 datetime）允许 presentation 投影为本机时区；原值仍供 grid、编辑、剪贴板与导出使用。Postgres driver
+保留 date/timestamp 的 wire text，MySQL driver 保留 DATE/DATETIME 文本，避免 JS `Date` 给无时区值偷偷分配 offset。
 
 一个结果模型、三种渲染策略（**策略模式**），UI 主流程不分叉。
 
@@ -340,7 +345,10 @@ reference 只接受选择器的 bound value，user 才接收业务文本；无�
 检查器状态由 `Inspector = CellInspect | RecordInspect` 判别联合统一表达，同一时间只有一个浮层拥有输入。
 网格按 `v` 将当前 `ResultSet.columns + rows[gridRow]` 按位置冻结为只读 `RecordInspect`；因此自由查询中的
 重名列不会被对象 key 合并，浮层打开后底层光标移动也不会让内容漂移。`RecordView` 只做值格式化、按显示宽度
-换行和纵向窗口化，不发起查询、不触及 datasource port；browse 显示分页后的绝对行号，query 显示结果内行号。
+换行和纵向窗口化，不发起查询、不触及 datasource port；adapter 声明的 `instant` 在原值后附加本机时区投影，
+但复制/编辑仍消费原值。Record 上下文的小写 `y` 将冻结的 columns + row 交给 `domain/export/RowFormatter.ts`
+中的 `formatRecordJson`，再经 clipboard port 复制有序 `fields[{ name, value }]`；该形状允许重名列，并复用 JSON
+导出的值归一规则，不另建并行序列化语义。大写 `Y` 保留未绑定。browse 显示分页后的绝对行号，query 显示结果内行号。
 
 Cell inspector 的 edit 子态由 `CellEditor = text | choice` 判别联合表达：普通文本/JSON 使用原生多行
 `<textarea>`，草稿显式区分 `null | value(text)`；声明 enum/boolean 使用同一闭集过滤规则；声明外键转交共享

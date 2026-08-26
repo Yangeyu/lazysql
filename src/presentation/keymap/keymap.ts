@@ -14,6 +14,7 @@
  */
 
 import type { KeyEvent } from '@opentui/core';
+import { formatRecordJson } from '../../domain/export/RowFormatter.ts';
 import type { AppState, Focus, Mode, SurfaceKind, MainTab } from '../app/store.ts';
 import type { EnumPickerState } from '../app/slices/rowInsert.ts';
 import { errorDialogShowing } from '../app/appError.ts';
@@ -452,6 +453,16 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the expanded record', match: ['up', 'k'], run: (s) => s.scrollInspector(-1) },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the top / bottom of the record', match: ['g'], run: (s) => s.scrollInspector(-Number.MAX_SAFE_INTEGER) },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the top / bottom of the record', match: ['G'], run: (s) => s.scrollInspector(Number.MAX_SAFE_INTEGER) },
+      {
+        keys: 'y',
+        hint: 'copy row',
+        desc: 'Copy the frozen row as lossless JSON',
+        match: ['y'],
+        run: (s, env) => {
+          if (s.inspector?.kind !== 'record') return;
+          env.copy(formatRecordJson(s.inspector.columns, s.inspector.row));
+        },
+      },
       { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close record', desc: 'Close the record inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },
     ],
   },

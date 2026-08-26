@@ -236,6 +236,22 @@ export class MySqlDialect implements Dialect {
     return dataType === 'json' ? 'canonical' : undefined;
   }
 
+  temporalKindOfType(dataType: string) {
+    switch (dataType.trim().toLowerCase()) {
+      case 'timestamp':
+        return 'instant' as const;
+      case 'datetime':
+        return 'localDateTime' as const;
+      case 'date':
+      case 'newdate':
+        return 'date' as const;
+      case 'time':
+        return 'time' as const;
+      default:
+        return undefined;
+    }
+  }
+
   sourceQuery(ref: ObjectRef): Query {
     // information_schema (parameterizable) rather than SHOW CREATE (which can't
     // bind an identifier) for the definition text of each source-bearing kind.

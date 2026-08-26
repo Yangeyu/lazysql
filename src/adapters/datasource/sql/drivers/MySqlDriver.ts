@@ -23,11 +23,20 @@ export class MySqlDriver implements SqlDriver {
     const options: PoolOptions = typeof this.config === 'string'
       ? { uri: this.config }
       : this.config;
-    this.pool = createPool({ ...options, connectionLimit: 1 });
+    // DATE/DATETIME are wall-clock values, not instants. Returning their wire
+    // text prevents mysql2 from assigning the workstation offset and silently
+    // shifting them through JS Date → ISO. TIMESTAMP remains a Date because it
+    // represents an instant and is normalized at the adapter boundary.
+    const poolOptions: PoolOptions = {
+      ...options,
+      connectionLimit: 1,
+      dateStrings: ['DATE', 'DATETIME'],
+    };
+    this.pool = createPool(poolOptions);
     // Query cancellation must travel over a different server connection: the
     // data connection is busy until its statement stops. This pool stays lazy
     // and opens only when AbortSignal actually fires.
-    this.cancelPool = createPool({ ...options, connectionLimit: 1 });
+    this.cancelPool = createPool(poolOptions);
     const conn = await this.pool.getConnection();
     conn.release();
   }
@@ -128,6 +137,11 @@ export class MySqlDriver implements SqlDriver {
 /** Wire type code → MySqlDialect type-name vocabulary. Only types a consumer
  *  actually reads are mapped (null = unknown is the contract). */
 const MYSQL_TYPE_NAMES: Record<number, string> = {
+  7: 'timestamp',
+  10: 'date',
+  11: 'time',
+  12: 'datetime',
+  14: 'newdate',
   245: 'json', // MYSQL_TYPE_JSON — declared JSON columns and JSON expressions
 };
 

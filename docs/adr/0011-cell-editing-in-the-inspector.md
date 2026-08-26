@@ -64,4 +64,6 @@ view 面会美化 JSON;edit 面**按原始值编辑**(`cellEditText`,不美化)�
 
 网格新增 `v` 打开的只读 record inspector：它冻结当前已加载 `ResultSet` 的列、行值与显示行号，按位置纵向展示全部字段，不重新访问数据库。按位置保存是查询结果的必要契约——JOIN 可以产生重名列，转成以列名为 key 的对象会丢数据。长值沿用 cell inspector 的格式化、显示宽度换行和滚动窗口；空字符串、NULL、JSON 与二进制预览保持可区分。
 
+时间显示也复用同一条格式化路径：adapter 通过 `ColumnMeta.temporalKind` 声明语义，Record/Cell view 只为 `instant`（或文本自带明确 offset 的 datetime）在原值后附加本机时区结果。无时区 datetime、date、time 原样显示；编辑草稿、`y` 复制、grid 与导出都继续读取原始 `CellValue`，本地时间从不进入写回数据。
+
 为避免 `cellView + rowView` 两份可同时为真的状态，顶层改为 `Inspector = CellInspect | RecordInspect`，由 `kind:'cell' | 'record'` 唯一判别；原 cell 的 `view → edit → confirm` 栈仍完整收在 `cell` 分支内，写回路径与端口未变。record 分支只有快照与滚动位置，保持只读；连续换行浏览、整行复制和编辑入口不进入本次范围。

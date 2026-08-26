@@ -160,3 +160,27 @@ myTest('ad-hoc query columns carry jsonKind from the wire types', async () => {
   expect(kind('id')).toBeUndefined();
   expect(kind('txt')).toBeUndefined(); // text that looks like JSON stays untyped
 });
+
+myTest('temporal results keep DATETIME/DATE wall text and mark TIMESTAMP as an instant', async () => {
+  const q = asQueryable(source)!;
+  await q.execute(sql('DROP TABLE IF EXISTS temporal_probe'));
+  await q.execute(sql(
+    'CREATE TABLE temporal_probe (created_at TIMESTAMP, scheduled_at DATETIME, birthday DATE)',
+  ));
+  try {
+    await q.execute(sql(
+      "INSERT INTO temporal_probe VALUES ('2026-08-27 02:30:00', '2026-08-27 02:30:00', '2026-08-27')",
+    ));
+    const rs = await q.execute(sql('SELECT created_at, scheduled_at, birthday FROM temporal_probe'));
+    expect(rs.columns.map((column) => [column.dataType, column.temporalKind])).toEqual([
+      ['timestamp', 'instant'],
+      ['datetime', 'localDateTime'],
+      ['date', 'date'],
+    ]);
+    expect(String(rs.rows[0]?.[0])).toMatch(/Z$/);
+    expect(rs.rows[0]?.[1]).toBe('2026-08-27 02:30:00');
+    expect(rs.rows[0]?.[2]).toBe('2026-08-27');
+  } finally {
+    await q.execute(sql('DROP TABLE temporal_probe'));
+  }
+});

@@ -24,7 +24,7 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 - 🤖 **NL→SQL**: press `^G`, describe a query or INSERT, and the LLM generates SQL **placed into the editor for review** (never auto-executed); if a declared foreign key needs a specific parent, choose it in the searchable picker instead of accepting a placeholder; `↑/↓` recalls submitted prompts, `esc` cancels, and `^F` repairs a failed statement for review
 - 🗂️ **Connection management**: multi-connection config · create / edit / test connections in-TUI · passwords stored separately from config (optional OS Keychain) · **SSH tunnel** to databases behind a bastion (key/agent auth, `~/.ssh/config` aliases work)
 - 🔎 **Action search**: `F1` searches and runs the actions available in the current context; the palette, footer, help and shortcuts all derive from the same capability-gated keymap
-- 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell and whole-record inspectors (long text wraps by display width, no CJK truncation)
+- 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell and whole-record inspectors (long text wraps by display width, no CJK truncation; timezone-aware instants retain the stored value and add the workstation-local time)
 
 ## 📦 Installation
 
@@ -247,15 +247,18 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 
 Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` reviews the exact `UPDATE`, `^N` selects database `NULL` when allowed, and `^E` selects an empty string. NULL and `''` are distinct states. Declared enum and boolean fields use a searchable closed-value picker. A declared foreign key opens the parent-row picker and updates every column of a composite key together. Database-generated columns remain read-only; when the source cannot declare richer field facts, editing conservatively falls back to text. Every change still passes through the existing `y/n` statement confirmation.
 
+For an adapter-declared instant (for example Postgres `timestamptz`, MySQL `TIMESTAMP`, or MongoDB `Date`), the view keeps the stored value first and appends the workstation-local projection in parentheses. Offset-free `timestamp` / `DATETIME`, `DATE`, and `TIME` values are never assigned a timezone. Editing and clipboard copy continue to use the stored value only.
+
 **Record inspector**
 
 | Key | Action |
 |----|------|
 | `j` / `k` · `↑` / `↓` | Scroll the vertically expanded record |
 | `g` / `G` | Jump to the top / bottom of the record |
+| `y` | Copy the frozen row as lossless JSON |
 | `q` / `esc` / `⏎` | Close |
 
-`v` captures the current loaded result row and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON and binary previews stay visibly distinct. The snapshot is read-only and works for both table browsing and arbitrary query results without re-querying the database.
+`v` captures the current loaded result row and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON, binary previews, and local-time annotations stay visibly distinct. Pressing lowercase `y` copies pretty JSON shaped as `{ "fields": [{ "name": "id", "value": 1 }] }`, so column order and duplicate names are preserved. Declared JSON stays nested, bigint and binary values use the same safe string representation as JSON export, and timestamps use stored values rather than local-time annotations. Uppercase `Y` remains unbound. The snapshot is read-only and works for both table browsing and arbitrary query results without re-querying the database.
 
 **New / edit connection form**
 

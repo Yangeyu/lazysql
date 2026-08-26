@@ -90,6 +90,34 @@ test('uses a wider record panel when the terminal has room', async () => {
   h.cleanup();
 });
 
+test('shows a local-time annotation only for an instant column', async () => {
+  const h = await mount(
+    16,
+    120,
+    <RecordView
+      columns={[
+        { name: 'created_at', dataType: 'timestamptz', temporalKind: 'instant' },
+        { name: 'scheduled_at', dataType: 'timestamp', temporalKind: 'localDateTime' },
+      ]}
+      row={['2026-08-27T02:30:00.000Z', '2026-08-27 02:30:00']}
+      rowNumber={1}
+      offset={0}
+      hints={footerHints('record', flags)}
+      termRows={16}
+      termCols={120}
+      onScroll={() => {}}
+      onViewport={() => {}}
+    />,
+  );
+  await h.flush();
+
+  const frame = h.frame();
+  expect(frame).toContain('2026-08-27T02:30:00.000Z  (local ');
+  expect(frame).toContain('2026-08-27 02:30:00');
+  expect(frame.match(/\(local /g)?.length).toBe(1);
+  h.cleanup();
+});
+
 test('windows a tall record and remains bounded in a narrow terminal', async () => {
   const columns = Array.from({ length: 12 }, (_, index) => ({
     name: `field_${index}`,

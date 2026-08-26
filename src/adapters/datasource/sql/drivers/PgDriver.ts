@@ -32,7 +32,28 @@ type Sql = ReturnType<typeof postgres>;
  *  reads are mapped (null = unknown is the contract); extend as needs grow. */
 const PG_TYPE_NAMES: Record<number, string> = {
   114: 'json',
+  1082: 'date',
+  1083: 'time without time zone',
+  1114: 'timestamp without time zone',
+  1184: 'timestamp with time zone',
+  1266: 'time with time zone',
   3802: 'jsonb',
+};
+
+/** postgres.js parses date and offset-free timestamp through the same JS Date
+ * path as timestamptz. Preserve the two wall-clock types as wire text; real
+ * timestamptz keeps the existing Date → canonical ISO path. */
+const rawWallClockType = (oid: number) => ({
+  to: oid,
+  from: [oid],
+  serialize: (value: string | Date) =>
+    value instanceof Date ? value.toISOString() : value,
+  parse: (raw: string) => raw,
+});
+
+const PG_TEMPORAL_TYPES = {
+  dateText: rawWallClockType(1082),
+  timestampText: rawWallClockType(1114),
 };
 
 /** Positional `.values()` rows + column metadata into RawResult. `count` is
@@ -63,7 +84,12 @@ export class PgDriver implements SqlDriver {
     // BEGIN…COMMIT) would vanish between queries. Single-user UI ⇒ serialised.
     // onnotice: postgres.js logs server NOTICEs to console by default — the
     // TUI owns the screen, so swallow them (the statement result is unaffected).
-    const common = { max: 1, connect_timeout: 10, onnotice: () => {} };
+    const common = {
+      max: 1,
+      connect_timeout: 10,
+      onnotice: () => {},
+      types: PG_TEMPORAL_TYPES,
+    };
     const sql = this.config.connectionString
       ? postgres(this.config.connectionString, common)
       : postgres({

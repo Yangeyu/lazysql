@@ -17,6 +17,7 @@ import type { RowKey, RowPatch } from '../../../domain/datasource/edit.ts';
 import type { CascadeDrop, WriteRefusal } from '../../../domain/datasource/DataSource.ts';
 import type { DataSourceError } from '../../../domain/errors/errors.ts';
 import type { RawResult } from './Driver.ts';
+import type { TemporalKind } from '../../../domain/datasource/ResultSet.ts';
 
 export interface Dialect {
   readonly id: string;
@@ -55,6 +56,10 @@ export interface Dialect {
    *  are JSON" — consumed by `parseColumns` (schema path) and by result-set
    *  typing over `RawResult.columnTypes` (query path). */
   jsonKindOfType(dataType: string): JsonKind | undefined;
+
+  /** Normalize this engine's temporal vocabulary to portable semantics.
+   * Unknown/non-temporal types return undefined; callers never guess. */
+  temporalKindOfType(dataType: string): TemporalKind | undefined;
 
   /** Query yielding one object's verbatim source/DDL as a single text cell
    *  (view's SELECT, index/trigger/routine definition). Called only for kinds

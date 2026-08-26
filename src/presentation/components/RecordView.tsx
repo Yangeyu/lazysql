@@ -11,6 +11,7 @@ import type { ColumnMeta, Row } from '../../domain/datasource/ResultSet.ts';
 import { theme } from '../theme/theme.ts';
 import { formatCellValue } from './cellFormat.ts';
 import { Overlay } from './Overlay.tsx';
+import { withLocalTimeAnnotation } from './localTime.ts';
 import { scrollWindow } from './scrollWindow.ts';
 import { wrapByWidth } from './wrapText.ts';
 
@@ -48,7 +49,9 @@ const displayLines = (
     for (const text of wrapByWidth(`${index + 1}  ${column.name}  · ${type}`, width)) {
       lines.push({ kind: 'field', text });
     }
-    const valueLines = value === '' ? ["''  (empty string)"] : formatted.lines;
+    const valueLines = value === ''
+      ? ["''  (empty string)"]
+      : withLocalTimeAnnotation(formatted.lines, value, column.temporalKind);
     for (const logical of valueLines) {
       for (const text of wrapByWidth(logical, valueWidth)) {
         lines.push({ kind: 'value', text: `  ${text}` });

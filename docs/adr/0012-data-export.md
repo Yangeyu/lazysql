@@ -47,6 +47,9 @@ export interface ExportSink {
 
 把「怎么序列化」与「怎么写文件」分开:formatter 是**纯函数**(begin/rows/end,支持增量流式),sink 只管把字符串块落盘。新格式 = 新 formatter,调用方零改(照 `Dialect` 那套 Strategy)。CSV、JSON 是纯 formatter。**SQL 由 `Dialect` 驱动**(已落地):新增能力接口 `SqlDumpable`(`insertDump(ref, columns, rows)` + `asSqlDumpable` 守卫),`SqlDataSource` 复用 `dialect.insertQuery` + dump 字面量渲染(`sqlDump.ts`)生成**可运行的 `INSERT`**;`sqlFormatter(dump)` 把它包成 `RowFormatter`。**无 `CREATE`、无 `ON CONFLICT`**——导出用于「灌进已存在的表」,主键冲突即 fail-stop。SQL 仅对「表 / 表集」导出提供(查询结果无目标表)。**批量的「单文件 vs 多文件」按格式分**:**CSV 一表一文件**(列 heterogeneous,合不进一个文件),**JSON / SQL 各合成一个文件**——JSON 是按**限定表名**键控的对象 `{ "public.users": [...], ... }`,SQL 是各表 `INSERT` 块在 `-- name` 注释下**拼接**(语句独立、无需包裹/分隔,原样 `psql -f` 一把灌)。合并由 `CombinedFormatter`(`fileBegin → (tableBegin → rows* → tableEnd)* → fileEnd`)+ 驱动 `exportTablesCombined`(单 sink、逐表分页流入)表达;单表/多文件仍走 `RowFormatter` + `streamExport`,分页逻辑经共享 `browsePages` 收敛,不出现第二条平行链路。
 
+Record inspector 的小写 `y` 复用同模块的 JSON 值归一规则，但不套用对象键控的导出形状：`formatRecordJson`
+输出有序 `fields[{ name, value }]`，避免自由查询中的重名列相互覆盖，再交给 clipboard port；时间始终取存储值。
+
 ```ts
 // domain/export/RowFormatter.ts  — pure, operates on domain ResultSet types
 export interface RowFormatter {

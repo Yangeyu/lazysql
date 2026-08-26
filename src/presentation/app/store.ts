@@ -44,6 +44,7 @@ import type {
   ColumnMeta,
   ResultSet,
   Row,
+  TemporalKind,
 } from '../../domain/datasource/ResultSet.ts';
 import {
   firstPage,
@@ -264,6 +265,7 @@ export type CellInspect =
       readonly mode: 'view';
       readonly column: string;
       readonly value: CellValue;
+      readonly temporalKind?: TemporalKind;
       /** First visible line of the (possibly long) formatted value. */
       readonly offset: number;
     }
@@ -272,6 +274,7 @@ export type CellInspect =
       readonly mode: 'edit';
       readonly column: string;
       readonly value: CellValue;
+      readonly temporalKind?: TemporalKind;
       /** Carried through the edit so esc restores the view's scroll position. */
       readonly offset: number;
       /** The table targeted by the frozen row key. */

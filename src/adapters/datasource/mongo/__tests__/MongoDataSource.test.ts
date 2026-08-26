@@ -67,7 +67,7 @@ beforeAll(async () => {
   await seed.connect();
   await seed.db(DB).dropDatabase();
   await seed.db(DB).collection('widget').insertMany([
-    { name: 'alpha', qty: 10, tags: ['a', 'b'] },
+    { name: 'alpha', qty: 10, tags: ['a', 'b'], createdAt: new Date('2026-08-27T02:30:00.000Z') },
     { name: 'beta', qty: 5 },
     { name: 'gamma', qty: 20, meta: { color: 'red' } },
   ]);
@@ -126,6 +126,9 @@ mongoTest('browse returns a document ResultSet with a column union', async () =>
   const alpha = res.rows.rows.find((r) => r[cols.indexOf('name')] === 'alpha');
   expect(String(alpha?.[0])).toMatch(/^[a-f0-9]{24}$/);
   expect(String(alpha?.[cols.indexOf('tags')])).toBe('["a","b"]');
+  const createdAt = res.rows.columns.find((column) => column.name === 'createdAt');
+  expect(createdAt).toMatchObject({ dataType: 'date', temporalKind: 'instant' });
+  expect(alpha?.[cols.indexOf('createdAt')]).toBe('2026-08-27T02:30:00.000Z');
 });
 
 mongoTest('count honours a contains filter', async () => {

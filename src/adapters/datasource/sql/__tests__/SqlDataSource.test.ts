@@ -159,6 +159,31 @@ test('ad-hoc query columns carry jsonKind from declared column types', async () 
   }
 });
 
+test('declared SQLite temporal columns keep their text and portable semantics', async () => {
+  const q = asQueryable(source)!;
+  await q.execute(sql(
+    'CREATE TABLE temporal_probe (created_at TIMESTAMPTZ, scheduled_at DATETIME, birthday DATE)',
+  ));
+  try {
+    await q.execute(sql(
+      "INSERT INTO temporal_probe VALUES ('2026-08-27T02:30:00.000Z', '2026-08-27 02:30:00', '2026-08-27')",
+    ));
+    const rs = await q.execute(sql('SELECT created_at, scheduled_at, birthday FROM temporal_probe'));
+    expect(rs.columns.map((column) => [column.dataType, column.temporalKind])).toEqual([
+      ['TIMESTAMPTZ', 'instant'],
+      ['DATETIME', 'localDateTime'],
+      ['DATE', 'date'],
+    ]);
+    expect(rs.rows[0]).toEqual([
+      '2026-08-27T02:30:00.000Z',
+      '2026-08-27 02:30:00',
+      '2026-08-27',
+    ]);
+  } finally {
+    await q.execute(sql('DROP TABLE temporal_probe'));
+  }
+});
+
 test('a failed query surfaces the driver reason, not the echoed SQL', async () => {
   // The failure must carry the DB's own message (SQLite: `no such table: …`,
   // spaced) — the pre-fix message only restated the SQL (`…no_such_table`).

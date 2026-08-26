@@ -446,6 +446,7 @@ export const App = ({ clipboard }: AppProps) => {
       key="cell-text-edit"
       column={inspector.column}
       value={inspector.value}
+      temporalKind={inspector.temporalKind}
       offset={inspector.offset}
       mode="edit"
       seed={inspector.editor.seed}
@@ -463,6 +464,7 @@ export const App = ({ clipboard }: AppProps) => {
       key="cell-view"
       column={inspector.column}
       value={inspector.value}
+      temporalKind={inspector.temporalKind}
       offset={inspector.offset}
       mode="view"
       hints={footerHints(context, flags)}

@@ -355,6 +355,26 @@ export class PostgresDialect implements Dialect {
     return undefined;
   }
 
+  temporalKindOfType(dataType: string) {
+    switch (dataType.trim().toLowerCase()) {
+      case 'timestamp with time zone':
+      case 'timestamptz':
+        return 'instant' as const;
+      case 'timestamp without time zone':
+      case 'timestamp':
+        return 'localDateTime' as const;
+      case 'date':
+        return 'date' as const;
+      case 'time without time zone':
+      case 'time with time zone':
+      case 'time':
+      case 'timetz':
+        return 'time' as const;
+      default:
+        return undefined;
+    }
+  }
+
   sourceQuery(ref: ObjectRef): Query {
     const args = [ref.namespace ?? DEFAULT_SCHEMA, ref.name];
     switch (ref.kind) {

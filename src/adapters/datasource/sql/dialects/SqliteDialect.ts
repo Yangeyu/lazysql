@@ -197,6 +197,15 @@ export class SqliteDialect implements Dialect {
     return /^jsonb?$/i.test(dataType) ? 'verbatim' : undefined;
   }
 
+  temporalKindOfType(dataType: string) {
+    const type = dataType.trim().toLowerCase();
+    if (/timestamp\s+with\s+time\s+zone|timestamptz/.test(type)) return 'instant' as const;
+    if (/datetime|timestamp/.test(type)) return 'localDateTime' as const;
+    if (/^date(?:\b|\()/.test(type)) return 'date' as const;
+    if (/^time(?:\b|\()/.test(type)) return 'time' as const;
+    return undefined;
+  }
+
   sourceQuery(ref: ObjectRef): Query {
     // sqlite_master.sql holds the verbatim CREATE for views/indexes/triggers.
     return sql(`SELECT sql FROM sqlite_master WHERE name = ?`, [ref.name]);

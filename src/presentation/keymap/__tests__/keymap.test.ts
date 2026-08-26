@@ -92,6 +92,15 @@ test('footerHints curates to the primary actions; the ? panel keeps the full lis
   expect(footerHints('editor', flags)).not.toContain('quit');
 });
 
+test('the record inspector advertises whole-row copy from the keymap registry', () => {
+  const flags = keyFlags();
+
+  expect(footerHints('record', flags)).toContain('y copy row');
+  expect(helpGroups('record', flags)[0]?.bindings).toContainEqual(
+    expect.objectContaining({ keys: 'y', hint: 'copy row' }),
+  );
+});
+
 test('footerHints pins q quit · ? help · F1 actions at the end of a nav context', () => {
   const flags = keyFlags();
   const bar = footerHints('sidebar', flags);
@@ -549,6 +558,73 @@ test('dispatchKey: y in the cell inspector copies the full value', () => {
   dispatchKey(s, key({ name: 'y', sequence: 'y' }), e);
   expect(e.copy).toHaveBeenCalledTimes(1);
   expect(e.copy).toHaveBeenCalledWith('gamma');
+});
+
+test('dispatchKey: copying an instant keeps the stored value, not its local annotation', () => {
+  const e = env();
+  const original = '2026-08-27T02:30:00.000Z';
+  const s = stub({
+    inspector: {
+      kind: 'cell',
+      column: 'created_at',
+      value: original,
+      temporalKind: 'instant',
+      offset: 0,
+      mode: 'view',
+    },
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'y', sequence: 'y' }), e);
+  expect(e.copy).toHaveBeenCalledWith(original);
+});
+
+test('dispatchKey: y in the record inspector copies lossless JSON with stored values', () => {
+  const original = '2026-08-27T02:30:00.000Z';
+  const s = stub({
+    inspector: {
+      kind: 'record',
+      columns: [
+        { name: 'id', dataType: 'INTEGER' },
+        { name: 'label', dataType: 'TEXT' },
+        { name: 'label', dataType: 'TEXT' },
+        { name: 'occurred_at', dataType: 'TIMESTAMPTZ', temporalKind: 'instant' },
+      ],
+      row: [1, 'left', 'a,b', original],
+      rowNumber: 1,
+      offset: 0,
+    },
+  } as Partial<AppState>);
+  const e = env();
+
+  dispatchKey(s, key({ name: 'y', sequence: 'y' }), e);
+
+  const json = JSON.stringify({
+    fields: [
+      { name: 'id', value: 1 },
+      { name: 'label', value: 'left' },
+      { name: 'label', value: 'a,b' },
+      { name: 'occurred_at', value: original },
+    ],
+  }, null, 2);
+  expect(e.copy).toHaveBeenCalledTimes(1);
+  expect(e.copy).toHaveBeenCalledWith(json);
+});
+
+test('dispatchKey: uppercase Y stays unbound in the record inspector', () => {
+  const s = stub({
+    inspector: {
+      kind: 'record',
+      columns: [{ name: 'id' }],
+      row: [1],
+      rowNumber: 1,
+      offset: 0,
+    },
+  } as Partial<AppState>);
+  const e = env();
+
+  dispatchKey(s, key({ name: 'Y', sequence: 'Y' }), e);
+
+  expect(e.copy).not.toHaveBeenCalled();
 });
 
 test('dispatchKey: q closes the cell inspector instead of quitting', () => {

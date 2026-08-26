@@ -1,5 +1,11 @@
 import { test, expect } from 'bun:test';
-import { formatterFor, sqlFormatter, jsonCombinedFormatter, sqlCombinedFormatter } from '../RowFormatter.ts';
+import {
+  formatRecordJson,
+  formatterFor,
+  sqlFormatter,
+  jsonCombinedFormatter,
+  sqlCombinedFormatter,
+} from '../RowFormatter.ts';
 import type { ColumnMeta, Row } from '../../datasource/ResultSet.ts';
 import type { ObjectRef } from '../../datasource/schema.ts';
 
@@ -60,6 +66,34 @@ test('JSON: a declared-JSON column nests its document; malformed text stays a st
 test('JSON: a plain column whose text merely looks like JSON stays a string', () => {
   const out = render(formatterFor('json'), cols, [[1, '{"a":1}']]);
   expect(JSON.parse(out)).toEqual([{ id: 1, label: '{"a":1}' }]);
+});
+
+test('record JSON preserves column order, duplicate names, and typed values', () => {
+  const columns: ColumnMeta[] = [
+    { name: 'id' },
+    { name: 'label' },
+    { name: 'label' },
+    { name: 'doc', jsonKind: 'canonical' },
+    { name: 'amount' },
+    { name: 'payload' },
+  ];
+
+  const out = formatRecordJson(
+    columns,
+    [1, 'left', 'right', '{"active":true}', 9007199254740993n, new Uint8Array([0xde, 0xad])],
+  );
+
+  expect(JSON.parse(out)).toEqual({
+    fields: [
+      { name: 'id', value: 1 },
+      { name: 'label', value: 'left' },
+      { name: 'label', value: 'right' },
+      { name: 'doc', value: { active: true } },
+      { name: 'amount', value: '9007199254740993' },
+      { name: 'payload', value: 'dead' },
+    ],
+  });
+  expect(out).toContain('\n  "fields": [\n    {\n      "name": "id",');
 });
 
 test('CSV keeps a declared-JSON column as its text', () => {

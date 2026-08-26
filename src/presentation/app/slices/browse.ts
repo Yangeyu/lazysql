@@ -94,6 +94,7 @@ const backToView = (cv: CellInspect): CellInspect => ({
   mode: 'view',
   column: cv.column,
   value: cv.value,
+  ...(cv.temporalKind ? { temporalKind: cv.temporalKind } : {}),
   offset: cv.offset,
 });
 
@@ -360,11 +361,18 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
 
     openCell: () => {
       const { result, gridRow, gridCol } = get();
-      const column = result?.columns[gridCol]?.name;
+      const column = result?.columns[gridCol];
       if (!result || !column) return;
       const value = result.rows[gridRow]?.[gridCol] ?? null;
       set({
-        inspector: { kind: 'cell', column, value, offset: 0, mode: 'view' },
+        inspector: {
+          kind: 'cell',
+          column: column.name,
+          value,
+          ...(column.temporalKind ? { temporalKind: column.temporalKind } : {}),
+          offset: 0,
+          mode: 'view',
+        },
         inspectorMaxScroll: null,
       });
     },
@@ -605,7 +613,8 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         inspector,
       } = get();
       const cell = inspector?.kind === 'cell' ? inspector : null;
-      const column = result?.columns[gridCol]?.name;
+      const resultColumn = result?.columns[gridCol];
+      const column = resultColumn?.name;
       if (!result || !column || !current) return;
       if (pkColumns.length === 0) {
         set({ error: appError('table has no primary key — editing disabled') });
@@ -637,7 +646,15 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         : [];
       const described = describedColumns.find((candidate) => candidate.name === column);
       const offset = cell?.offset ?? 0;
-      const view: CellInspect = { kind: 'cell', mode: 'view', column, value, offset };
+      const temporalKind = cell?.temporalKind ?? resultColumn.temporalKind;
+      const view: CellInspect = {
+        kind: 'cell',
+        mode: 'view',
+        column,
+        value,
+        ...(temporalKind ? { temporalKind } : {}),
+        offset,
+      };
       const row = result.rows[gridRow];
       if (!row) return;
       const rowValues = new Map<string, CellValue>();
@@ -724,6 +741,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
             mode: 'edit',
             column,
             value,
+            ...(temporalKind ? { temporalKind } : {}),
             offset,
             ref: current,
             rowKey,
@@ -749,6 +767,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           mode: 'edit',
           column,
           value,
+          ...(temporalKind ? { temporalKind } : {}),
           offset,
           ref: current,
           rowKey,

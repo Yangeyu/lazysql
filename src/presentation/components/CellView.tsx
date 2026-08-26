@@ -24,12 +24,16 @@ import {
   type TextareaOptions,
   type TextareaRenderable,
 } from '@opentui/core';
-import type { CellValue } from '../../domain/datasource/ResultSet.ts';
+import type {
+  CellValue,
+  TemporalKind,
+} from '../../domain/datasource/ResultSet.ts';
 import type { CellTextDraft } from '../app/store.ts';
 import { formatCellValue } from './cellFormat.ts';
 import { wrapByWidth } from './wrapText.ts';
 import { theme, INPUT_CURSOR } from '../theme/theme.ts';
 import { Overlay } from './Overlay.tsx';
+import { withLocalTimeAnnotation } from './localTime.ts';
 import { scrollWindow } from './scrollWindow.ts';
 
 /** ^S saves; Enter stays a newline (the textarea default) so multi-line values
@@ -41,6 +45,8 @@ const CELL_EDIT_KEYBINDINGS: NonNullable<TextareaOptions['keyBindings']> = [
 interface CommonProps {
   column: string;
   value: CellValue;
+  /** Adapter-declared time meaning; only an instant gains a local annotation. */
+  temporalKind?: TemporalKind;
   offset: number;
   /** Keymap-generated shortcuts for the active cell context. */
   hints: string;
@@ -74,6 +80,7 @@ type Props = CommonProps &
 const CellViewImpl = ({
   column,
   value,
+  temporalKind,
   offset,
   mode,
   seed,
@@ -117,7 +124,19 @@ const CellViewImpl = ({
     }
   };
 
-  const { type, lines } = useMemo(() => formatCellValue(value), [value]);
+  const { type, lines } = useMemo(() => {
+    const formatted = formatCellValue(value);
+    return mode === 'view'
+      ? {
+          ...formatted,
+          lines: withLocalTimeAnnotation(
+            formatted.lines,
+            value,
+            temporalKind,
+          ),
+        }
+      : formatted;
+  }, [mode, temporalKind, value]);
   const availableWidth = Math.max(1, termCols - 2);
   const naturalWidth = Math.max(
     20,

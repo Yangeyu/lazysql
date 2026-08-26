@@ -395,6 +395,29 @@ test('v opens every value in the current row and esc restores the grid cursor', 
   h.cleanup();
 });
 
+test('y in the record inspector copies the frozen row as lossless JSON', async () => {
+  const copied: string[] = [];
+  const h = await renderApp({ write: (text) => copied.push(text) });
+  await h.until((frame) => frame.includes('widget'));
+  h.enter();
+  await h.until((frame) => frame.includes('label'));
+
+  h.press('v');
+  await h.until((frame) => frame.includes('⊞ record') && frame.includes('y copy row'));
+  h.press('y');
+  await h.flush();
+
+  expect(copied).toHaveLength(1);
+  const record = JSON.parse(copied[0] ?? '') as {
+    fields: Array<{ name: string; value: unknown }>;
+  };
+  expect(record.fields.map((field) => field.name)).toEqual(['id', 'label', 'qty']);
+  expect(record.fields[0]?.value).toBeNumber();
+  expect(record.fields[1]?.value).toMatch(/^w\d+$/);
+  expect(record.fields[2]?.value).toBeNumber();
+  h.cleanup();
+});
+
 test('y in the cell inspector copies the full value to the clipboard', async () => {
   const copied: string[] = [];
   const h = await renderApp({ write: (t) => copied.push(t) });

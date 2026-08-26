@@ -158,10 +158,14 @@ export class MongoDataSource
     cursor.sort(sort);
     const docs = await cursor.toArray();
     const names = unionColumns(docs);
-    const columns: ColumnMeta[] = names.map((name) => ({
-      name,
-      dataType: inferType(firstDefined(docs, name)),
-    }));
+    const columns: ColumnMeta[] = names.map((name) => {
+      const dataType = inferType(firstDefined(docs, name));
+      return {
+        name,
+        dataType,
+        ...(dataType === 'date' ? { temporalKind: 'instant' as const } : {}),
+      };
+    });
     const rows: Row[] = docs.map((d) => names.map((n) => toCell(d[n])));
     return {
       shape: 'document',

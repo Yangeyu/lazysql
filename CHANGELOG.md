@@ -4,6 +4,15 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.36](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.36) - 2026-08-26
+
+### Features
+
+- **tui:** Add current-row record inspector ([0d38ddc](https://github.com/Yangeyu/lazysql/commit/0d38ddcb5939adfcd45f073e985560ca3e6e1b68))
+- **tui:** Refine inspector navigation and layout ([a4b6de5](https://github.com/Yangeyu/lazysql/commit/a4b6de528ced09c7c19d95a7cd99bf7de20858df))
+- **tui:** Simplify sidebar resize keys ([4932958](https://github.com/Yangeyu/lazysql/commit/4932958047f64066355d994fe5e6e96e8c93dcb1))
+- **tui:** Add local time and record copy ([a534531](https://github.com/Yangeyu/lazysql/commit/a5345314b5fc5650e23c466cd9206a0fb6c0a8d2))
+
 ## [0.1.35](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.35) - 2026-08-25
 
 ### Bug Fixes

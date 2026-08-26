@@ -8,7 +8,7 @@
 
 /** Default width (cells) of the connections sidebar — the resize baseline. */
 export const SIDEBAR_WIDTH = 28;
-/** Bounds and step for the user-adjustable sidebar width (^⇧-/^⇧+). */
+/** Bounds and step for the user-adjustable sidebar width (_/+). */
 export const SIDEBAR_MIN = 16;
 export const SIDEBAR_MAX = 60;
 export const SIDEBAR_STEP = 3;

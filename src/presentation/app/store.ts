@@ -362,7 +362,7 @@ export interface AppState {
    *  on connection switch. */
   marks: ReadonlySet<string>;
   focus: Focus;
-  /** User-adjustable connections sidebar width (cells); resized with ^⇧-/^⇧+. */
+  /** User-adjustable connections sidebar width (cells); resized with _/+. */
   sidebarWidth: number;
   /** SQL editor gear (ADR 0013): expanded = the full editing pane; collapsed =
    *  a one-line echo of the statement behind the grid. Sticky UI preference —
@@ -525,7 +525,7 @@ export interface AppState {
    *  focus it — review, then ⏎ runs it. Never executes on its own. No-op off an
    *  object row or on a non-SQL source. */
   draftDrop: () => void;
-  /** Grow / shrink the connections sidebar by one step, clamped (^⇧+ / ^⇧-). */
+  /** Grow / shrink the connections sidebar by one step, clamped (+ / _). */
   widenSidebar: () => void;
   narrowSidebar: () => void;
   /** Re-list saved connections and re-introspect the active one's objects, so

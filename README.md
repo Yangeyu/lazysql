@@ -109,7 +109,7 @@ vim-style, panel-based. Grouped by context below; the full list is in-app via `?
 | `^F` | Ask AI to fix the failed SQL — the statement and the database error are sent to the provider, the rewrite lands in the editor for review (only offered after a run failed) |
 | `tab` | Toggle focus between tree ↔ results |
 | `^H` / `^L` | Focus the tree / the results grid directly |
-| `^⇧-` / `^⇧+` | Shrink / widen the connections sidebar |
+| `_` / `+` | Shrink / widen the connections sidebar |
 | `!` | Reopen the current error details |
 | `F12` | Toggle the runtime debug console (logs and unhandled errors) |
 | `?` | Toggle help |

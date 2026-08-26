@@ -700,13 +700,32 @@ test('dispatchKey: esc in the tree clears all export marks', () => {
   expect(clearMarks).toHaveBeenCalledTimes(1);
 });
 
-test('dispatchKey: ^⇧-/^⇧+ resize the sidebar from a nav pane', () => {
+test('dispatchKey: _/+ resize the sidebar from a nav pane without ctrl or plain-minus aliases', () => {
   const narrowSidebar = mock(() => {});
   const widenSidebar = mock(() => {});
-  dispatchKey(stub({ focus: 'grid', narrowSidebar, widenSidebar } as Partial<AppState>), key({ name: '-', ctrl: true, shift: true }), env());
-  dispatchKey(stub({ focus: 'grid', narrowSidebar, widenSidebar } as Partial<AppState>), key({ name: '=', ctrl: true, shift: true }), env());
+  const s = stub({ focus: 'grid', narrowSidebar, widenSidebar } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: '-', sequence: '_', shift: true }), env());
+  dispatchKey(s, key({ name: '=', sequence: '+', shift: true }), env());
   expect(narrowSidebar).toHaveBeenCalledTimes(1);
   expect(widenSidebar).toHaveBeenCalledTimes(1);
+
+  dispatchKey(s, key({ name: '-', sequence: '-' }), env());
+  dispatchKey(s, key({ name: '-', sequence: '_', ctrl: true, shift: true }), env());
+  dispatchKey(s, key({ name: '=', sequence: '+', ctrl: true, shift: true }), env());
+  expect(narrowSidebar).toHaveBeenCalledTimes(1);
+  expect(widenSidebar).toHaveBeenCalledTimes(1);
+});
+
+test('dispatchKey: _/+ remain literal while the editor owns typing', () => {
+  const narrowSidebar = mock(() => {});
+  const widenSidebar = mock(() => {});
+  const s = stub({ focus: 'editor', narrowSidebar, widenSidebar } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: '-', sequence: '_', shift: true }), env());
+  dispatchKey(s, key({ name: '=', sequence: '+', shift: true }), env());
+  expect(narrowSidebar).not.toHaveBeenCalled();
+  expect(widenSidebar).not.toHaveBeenCalled();
 });
 
 test('dispatchKey: ^H/^L jump straight to the tree / results from a nav pane', () => {

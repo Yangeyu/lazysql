@@ -254,10 +254,9 @@ const GLOBAL: readonly KeyBinding[] = [
   { keys: '^L', hint: 'results', desc: 'Focus the results grid', match: ['^l'], run: (s) => s.focusPane('grid') },
   { keys: '?', hint: 'help', desc: 'Toggle this help', match: ['?'], run: (s) => s.toggleHelp() },
   { keys: 'q', hint: 'quit', desc: 'Quit lazysql', match: ['q'], run: (_s, env) => env.quit() },
-  // Sidebar resize — ctrl+shift+-/+. Needs the kitty keyboard protocol to be
-  // distinguishable; degrades silently on legacy terminals (ADR 0007).
-  { keys: '^⇧-', hint: 'shrink', desc: 'Shrink the connections sidebar', match: ['^⇧-', '^⇧_'], run: (s) => s.narrowSidebar() },
-  { keys: '^⇧+', hint: 'widen', desc: 'Widen the connections sidebar', match: ['^⇧=', '^⇧+'], run: (s) => s.widenSidebar() },
+  // Plain _/+ are global only in navigational contexts; text inputs keep them literal.
+  { keys: '_', hint: 'shrink', desc: 'Shrink the connections sidebar', match: ['_'], run: (s) => s.narrowSidebar() },
+  { keys: '+', hint: 'widen', desc: 'Widen the connections sidebar', match: ['+'], run: (s) => s.widenSidebar() },
   { keys: 'F12', hint: 'console', desc: 'Toggle the runtime debug console (logs and unhandled errors)', match: ['f12'], run: (_s, env) => env.toggleConsole() },
 ];
 
@@ -541,20 +540,17 @@ const NAMED: ReadonlySet<string> = new Set([
 const usable = (b: KeyBinding, f: KeyFlags): boolean => !b.enabled || b.enabled(f);
 
 /** Does this key event satisfy one of a binding's match tokens?
- *  Token forms: `^⇧x` = ctrl+shift chord, `^x` = ctrl chord, `⇧name` = shifted
- *  named key, a NAMED key, else a literal glyph. `^⇧x` accepts the base name or
- *  shifted sequence, so it survives either terminal representation. */
+ *  Token forms: `^x` = ctrl chord, `⇧name` = shifted named key, a NAMED key,
+ *  else a literal glyph. */
 const hits = (b: KeyBinding, key: KeyEvent, ch: string | null): boolean =>
   (b.match ?? []).some((t) =>
-    t.startsWith('^⇧')
-      ? key.ctrl && key.shift && (key.name === t.slice(2) || key.sequence === t.slice(2))
-      : t.startsWith('^')
-        ? key.ctrl && key.name === t.slice(1)
-        : t.startsWith('⇧')
-          ? key.shift && !key.ctrl && key.name === t.slice(1)
-          : NAMED.has(t)
-            ? !key.shift && key.name === t
-            : ch === t,
+    t.startsWith('^')
+      ? key.ctrl && key.name === t.slice(1)
+      : t.startsWith('⇧')
+        ? key.shift && !key.ctrl && key.name === t.slice(1)
+        : NAMED.has(t)
+          ? !key.shift && key.name === t
+          : ch === t,
   );
 
 /** The de-duplicated bindings to *show* for a context (the table repeats a row

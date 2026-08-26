@@ -240,6 +240,7 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | Key | Action |
 |----|------|
 | `j` / `k` · `↑` / `↓` | Scroll the value |
+| `g` / `G` | Jump to the first / last line |
 | `e` | Edit using the schema-selected editor |
 | `y` | Copy the full value to the clipboard |
 | `q` / `esc` / `⏎` | Close |
@@ -251,6 +252,7 @@ Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` 
 | Key | Action |
 |----|------|
 | `j` / `k` · `↑` / `↓` | Scroll the vertically expanded record |
+| `g` / `G` | Jump to the top / bottom of the record |
 | `q` / `esc` / `⏎` | Close |
 
 `v` captures the current loaded result row and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON and binary previews stay visibly distinct. The snapshot is read-only and works for both table browsing and arbitrary query results without re-querying the database.

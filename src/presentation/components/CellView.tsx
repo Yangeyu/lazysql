@@ -48,6 +48,8 @@ interface CommonProps {
   termCols: number;
   /** Wheel/trackpad scrolled the value (+1 down / −1 up) — view mode only. */
   onScroll: (delta: number) => void;
+  /** Report the view-mode scroll range so the store can clamp input. */
+  onViewport: (maxScroll: number) => void;
   /** The edit was saved (^S) — explicit NULL or text to stage as an update. */
   onEditSubmit: (draft: CellTextDraft) => void;
 }
@@ -81,6 +83,7 @@ const CellViewImpl = ({
   termRows,
   termCols,
   onScroll,
+  onViewport,
   onEditSubmit,
 }: Props) => {
   const editRef = useRef<TextareaRenderable | null>(null);
@@ -137,6 +140,10 @@ const CellViewImpl = ({
   );
   const height = mode === 'edit' ? editHeight : viewHeight;
   const bodyRows = Math.max(0, height - 4); // title + footer inside the border
+  const viewWindow = scrollWindow(display, offset, bodyRows);
+  useEffect(() => {
+    if (mode === 'view') onViewport(viewWindow.maxScroll);
+  }, [mode, onViewport, viewWindow.maxScroll]);
 
   const titleRow = (tag?: React.ReactNode) => (
     <text wrapMode="none">
@@ -194,7 +201,7 @@ const CellViewImpl = ({
   // ── view mode ── (`display` wraps each logical line to the panel width by
   // display columns, so CJK wraps instead of clipping and horizontal overflow
   // becomes more rows, not hidden text.)
-  const { top, maxScroll: maxOffset, visible } = scrollWindow(display, offset, bodyRows);
+  const { top, maxScroll: maxOffset, visible } = viewWindow;
   // Pad the window to a constant length so the footer never shifts row.
   const window = [...visible];
   while (window.length < bodyRows) window.push('');

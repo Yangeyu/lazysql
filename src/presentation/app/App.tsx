@@ -428,6 +428,7 @@ export const App = ({ clipboard }: AppProps) => {
       termRows={terminalRows}
       termCols={terminalCols}
       onScroll={(delta) => store.getState().scrollInspector(delta)}
+      onViewport={(max) => store.getState().setInspectorViewport(max)}
     />
   ) : inspector?.kind === 'cell' && inspector.mode === 'edit' && inspector.editor.kind === 'choice' ? (
     <CellChoiceEditor
@@ -454,6 +455,7 @@ export const App = ({ clipboard }: AppProps) => {
       termRows={terminalRows}
       termCols={terminalCols}
       onScroll={(delta) => store.getState().scrollInspector(delta)}
+      onViewport={(max) => store.getState().setInspectorViewport(max)}
       onEditSubmit={(draft) => store.getState().submitEdit(draft)}
     />
   ) : inspector?.kind === 'cell' ? (
@@ -467,6 +469,7 @@ export const App = ({ clipboard }: AppProps) => {
       termRows={terminalRows}
       termCols={terminalCols}
       onScroll={(delta) => store.getState().scrollInspector(delta)}
+      onViewport={(max) => store.getState().setInspectorViewport(max)}
       onEditSubmit={(draft) => store.getState().submitEdit(draft)}
     />
   ) : null;

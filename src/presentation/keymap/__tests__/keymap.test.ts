@@ -564,6 +564,34 @@ test('dispatchKey: q closes the cell inspector instead of quitting', () => {
   expect(e.quit).not.toHaveBeenCalled();
 });
 
+test('dispatchKey: g/G jump cell and record inspectors to their bounds', () => {
+  const cellScroll = mock((_delta: number) => {});
+  const cell = stub({
+    inspector: { kind: 'cell', column: 'body', value: 'long', offset: 4, mode: 'view' },
+    scrollInspector: cellScroll,
+  } as Partial<AppState>);
+  dispatchKey(cell, key({ name: 'g', sequence: 'g' }), env());
+  dispatchKey(cell, key({ name: 'G', sequence: 'G' }), env());
+  expect(cellScroll).toHaveBeenNthCalledWith(1, -Number.MAX_SAFE_INTEGER);
+  expect(cellScroll).toHaveBeenNthCalledWith(2, Number.MAX_SAFE_INTEGER);
+
+  const recordScroll = mock((_delta: number) => {});
+  const record = stub({
+    inspector: {
+      kind: 'record',
+      columns: [{ name: 'id' }],
+      row: [1],
+      rowNumber: 1,
+      offset: 4,
+    },
+    scrollInspector: recordScroll,
+  } as Partial<AppState>);
+  dispatchKey(record, key({ name: 'g', sequence: 'g' }), env());
+  dispatchKey(record, key({ name: 'G', sequence: 'G' }), env());
+  expect(recordScroll).toHaveBeenNthCalledWith(1, -Number.MAX_SAFE_INTEGER);
+  expect(recordScroll).toHaveBeenNthCalledWith(2, Number.MAX_SAFE_INTEGER);
+});
+
 test('dispatchKey: the record inspector scrolls and closes without moving the grid', () => {
   const scrollInspector = mock((_delta: number) => {});
   const closeInspector = mock(() => {});

@@ -72,3 +72,30 @@ test('query records number rows inside the result instead of reusing a browse pa
   const opened = store.getState().inspector;
   expect(opened?.kind === 'record' ? opened.rowNumber : null).toBe(2);
 });
+
+test('inspector scrolling clamps to the reported viewport', () => {
+  const store = createAppStore({ connectionService: service });
+  store.setState({
+    gridRow: 0,
+    result: {
+      shape: 'tabular',
+      columns: [{ name: 'id' }],
+      rows: [[1]],
+      truncated: false,
+    },
+  });
+  store.getState().openRecord();
+
+  store.getState().setInspectorViewport(4);
+  store.getState().scrollInspector(100);
+  expect(store.getState().inspector?.offset).toBe(4);
+
+  store.getState().scrollInspector(-1);
+  expect(store.getState().inspector?.offset).toBe(3);
+
+  store.getState().setInspectorViewport(2);
+  expect(store.getState().inspector?.offset).toBe(2);
+
+  store.getState().closeInspector();
+  expect(store.getState().inspectorMaxScroll).toBeNull();
+});

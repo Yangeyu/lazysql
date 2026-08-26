@@ -111,6 +111,7 @@ export type BrowseActions = Pick<
   | 'openRecord'
   | 'closeInspector'
   | 'scrollInspector'
+  | 'setInspectorViewport'
   | 'scrollStructure'
   | 'setStructureViewport'
   | 'setMainTab'
@@ -314,6 +315,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     set({
       mode: 'confirm',
       inspector: null,
+      inspectorMaxScroll: null,
       error: null,
       pending: {
         title: `Update ${columns.join(', ')} in ${ref.name}?`,
@@ -363,6 +365,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       const value = result.rows[gridRow]?.[gridCol] ?? null;
       set({
         inspector: { kind: 'cell', column, value, offset: 0, mode: 'view' },
+        inspectorMaxScroll: null,
       });
     },
 
@@ -378,22 +381,39 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           rowNumber: (surface === 'browse' ? page.offset : 0) + gridRow + 1,
           offset: 0,
         },
+        inspectorMaxScroll: null,
       });
     },
 
-    closeInspector: () => set({ inspector: null }),
+    closeInspector: () => set({ inspector: null, inspectorMaxScroll: null }),
 
     scrollInspector: (delta) =>
-      set((s) =>
-        s.inspector
-          ? {
-              inspector: {
-                ...s.inspector,
-                offset: Math.max(0, s.inspector.offset + delta),
-              },
-            }
-          : {},
-      ),
+      set((s) => {
+        if (!s.inspector) return s;
+        const next = Math.max(0, s.inspector.offset + delta);
+        const offset = s.inspectorMaxScroll === null
+          ? next
+          : Math.min(s.inspectorMaxScroll, next);
+        return offset === s.inspector.offset
+          ? s
+          : { inspector: { ...s.inspector, offset } };
+      }),
+
+    setInspectorViewport: (maxScroll) =>
+      set((s) => {
+        const boundedMax = Math.max(0, maxScroll);
+        if (!s.inspector) {
+          return s.inspectorMaxScroll === null ? s : { inspectorMaxScroll: null };
+        }
+        const offset = Math.min(s.inspector.offset, boundedMax);
+        if (s.inspectorMaxScroll === boundedMax && s.inspector.offset === offset) return s;
+        return offset === s.inspector.offset
+          ? { inspectorMaxScroll: boundedMax }
+          : {
+              inspectorMaxScroll: boundedMax,
+              inspector: { ...s.inspector, offset },
+            };
+      }),
 
     scrollStructure: (delta) =>
       set((s) => ({
@@ -762,13 +782,13 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         inspector?.kind !== 'cell' ||
         inspector.mode !== 'edit'
       ) {
-        set({ mode: 'normal', inspector: null });
+        set({ mode: 'normal', inspector: null, inspectorMaxScroll: null });
         return;
       }
       const cell = inspector;
       const editor = cell.editor;
       if (editor.kind !== 'text') {
-        set({ mode: 'normal', inspector: null });
+        set({ mode: 'normal', inspector: null, inspectorMaxScroll: null });
         return;
       }
       if (draft.kind === 'null') {

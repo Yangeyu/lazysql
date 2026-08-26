@@ -451,6 +451,8 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
     bindings: [
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the expanded record', match: ['down', 'j'], run: (s) => s.scrollInspector(1) },
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the expanded record', match: ['up', 'k'], run: (s) => s.scrollInspector(-1) },
+      { keys: 'g/G', hint: 'top/end', desc: 'Jump to the top / bottom of the record', match: ['g'], run: (s) => s.scrollInspector(-Number.MAX_SAFE_INTEGER) },
+      { keys: 'g/G', hint: 'top/end', desc: 'Jump to the top / bottom of the record', match: ['G'], run: (s) => s.scrollInspector(Number.MAX_SAFE_INTEGER) },
       { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close record', desc: 'Close the record inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },
     ],
   },
@@ -459,6 +461,8 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
     bindings: [
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value', match: ['down', 'j'], run: (s) => s.scrollInspector(1) },
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value', match: ['up', 'k'], run: (s) => s.scrollInspector(-1) },
+      { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last line', match: ['g'], run: (s) => s.scrollInspector(-Number.MAX_SAFE_INTEGER) },
+      { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last line', match: ['G'], run: (s) => s.scrollInspector(Number.MAX_SAFE_INTEGER) },
       { keys: 'e', hint: 'edit', desc: 'Edit this cell in place', match: ['e'], run: (s) => s.beginEdit() },
       { keys: 'y', hint: 'copy', desc: 'Copy the full value to the clipboard', match: ['y'], run: (s, env) => { if (s.inspector?.kind === 'cell') env.copy(formatCellValue(s.inspector.value).lines.join('\n')); } },
       { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close cell', desc: 'Close the inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },

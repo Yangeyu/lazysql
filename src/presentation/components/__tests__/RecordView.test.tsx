@@ -1,5 +1,5 @@
 import React from 'react';
-import { expect, test } from 'bun:test';
+import { expect, mock, test } from 'bun:test';
 import stringWidth from 'string-width';
 import { renderTest } from '../../testing/renderTest.ts';
 import { footerHints, type KeyFlags } from '../../keymap/keymap.ts';
@@ -47,6 +47,7 @@ test('shows every field in result order and distinguishes duplicate names and em
       termRows={24}
       termCols={80}
       onScroll={() => {}}
+      onViewport={() => {}}
     />,
   );
   await h.flush();
@@ -64,11 +65,37 @@ test('shows every field in result order and distinguishes duplicate names and em
   expect(frame).toContain('esc close record');
   h.cleanup();
 });
+
+test('uses a wider record panel when the terminal has room', async () => {
+  const h = await mount(
+    12,
+    140,
+    <RecordView
+      columns={[{ name: 'id', dataType: 'integer' }]}
+      row={[1]}
+      rowNumber={1}
+      offset={0}
+      hints={footerHints('record', flags)}
+      termRows={12}
+      termCols={140}
+      onScroll={() => {}}
+      onViewport={() => {}}
+    />,
+  );
+  await h.flush();
+
+  const title = h.frame().split('\n').find((line) => line.includes('⊞ record'));
+  if (!title) throw new Error('record title did not render');
+  expect(title.lastIndexOf('│') - title.indexOf('│') + 1).toBe(120);
+  h.cleanup();
+});
+
 test('windows a tall record and remains bounded in a narrow terminal', async () => {
   const columns = Array.from({ length: 12 }, (_, index) => ({
     name: `field_${index}`,
   }));
   const row = columns.map((_, index) => `value-${index}-全球`);
+  const onViewport = mock((_maxScroll: number) => {});
   const h = await mount(
     12,
     40,
@@ -81,6 +108,7 @@ test('windows a tall record and remains bounded in a narrow terminal', async () 
       termRows={12}
       termCols={40}
       onScroll={() => {}}
+      onViewport={onViewport}
     />,
   );
   await h.flush();
@@ -89,6 +117,7 @@ test('windows a tall record and remains bounded in a narrow terminal', async () 
   expect(frame).toContain('1  field_0');
   expect(frame).not.toContain('12  field_11');
   expect(frame).toContain('↓ more');
+  expect(onViewport).toHaveBeenCalledWith(18);
   expect(frame.split('\n').every((line) => stringWidth(line) <= 40)).toBe(true);
   h.cleanup();
 });

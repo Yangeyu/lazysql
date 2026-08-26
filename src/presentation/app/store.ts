@@ -427,6 +427,10 @@ export interface AppState {
   actionPalette: ActionPaletteState | null;
   /** The active cell/record inspector overlay, or null when closed. */
   inspector: Inspector | null;
+  /** Largest useful inspector offset, reported by the active view so keyboard
+   *  and wheel scrolling cannot accumulate beyond the rendered content. Null
+   *  until the first layout report, when scrolling retains its prior top clamp. */
+  inspectorMaxScroll: number | null;
 
   // ── query editor ──
   /** Editor text — the store's MIRROR of the native <textarea>'s buffer (the
@@ -486,8 +490,10 @@ export interface AppState {
   /** Open a read-only snapshot of every value in the row under the cursor. */
   openRecord: () => void;
   closeInspector: () => void;
-  /** Scroll the open inspector by `delta` lines (clamped at the top). */
+  /** Scroll the open inspector by `delta` lines, clamped to its content. */
   scrollInspector: (delta: number) => void;
+  /** The active inspector reports its scroll range after layout. */
+  setInspectorViewport: (maxScroll: number) => void;
   /** The flattened, currently-visible sidebar tree rows. */
   treeRows: () => TreeRow[];
   treeUp: () => void;
@@ -893,6 +899,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         structureError: null,
         structureScroll: 0,
         inspector: null,
+        inspectorMaxScroll: null,
         rowInsert: null,
         referencePicker: null,
         queryText: '',
@@ -978,6 +985,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       dialogMaxScroll: 0,
       actionPalette: null,
       inspector: null,
+      inspectorMaxScroll: null,
 
       queryText: '',
       editorCaret: 0,
@@ -1126,6 +1134,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           statement: null,
           filterReturnPoint: null,
           inspector: null,
+          inspectorMaxScroll: null,
           rowInsert: null,
           referencePicker: null,
           rootExpanded: true,

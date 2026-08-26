@@ -281,7 +281,7 @@ LLM 仅用于「整句生成」，补全走本地引擎 —— 两条独立链�
 - 左：连接/库/Schema/表的树（Sidebar）。
 - 右上：可展开/收起的 QueryEditor；右下：共享 DataGrid / DDL 结果表面。
 - 底：状态栏 + 命令栏。
-- 叠加层：连接配置、Quick Add、共享父记录/闭集值选择器、确认/错误、帮助、单元格检查器、**F1 动作搜索**。
+- 叠加层：连接配置、Quick Add、共享父记录/闭集值选择器、确认/错误、帮助、记录/单元格检查器、**F1 动作搜索**。
 
 ### 6.2 键位表：描述 + 行为的唯一真相（详见 ADR 0007）
 
@@ -336,6 +336,11 @@ reference 只接受选择器的 bound value，user 才接收业务文本；无�
 输入判别联合为 `omit | null | value(text) | bound(value)`。错误定位到字段。
 `i` 只在 table 且具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 时出现；取消/失败
 保留草稿，成功后才刷新 browse。详见 ADR 0021。
+
+检查器状态由 `Inspector = CellInspect | RecordInspect` 判别联合统一表达，同一时间只有一个浮层拥有输入。
+网格按 `v` 将当前 `ResultSet.columns + rows[gridRow]` 按位置冻结为只读 `RecordInspect`；因此自由查询中的
+重名列不会被对象 key 合并，浮层打开后底层光标移动也不会让内容漂移。`RecordView` 只做值格式化、按显示宽度
+换行和纵向窗口化，不发起查询、不触及 datasource port；browse 显示分页后的绝对行号，query 显示结果内行号。
 
 Cell inspector 的 edit 子态由 `CellEditor = text | choice` 判别联合表达：普通文本/JSON 使用原生多行
 `<textarea>`，草稿显式区分 `null | value(text)`；声明 enum/boolean 使用同一闭集过滤规则；声明外键转交共享
@@ -408,7 +413,7 @@ src/
     app/                       # App/Root 装配 · store.ts（组合根+连接生命周期）· layout
       slices/                  # 特性切片：browse · editor · tree · export · connForm · rowInsert · referencePicker（互不导入）
     keymap/                    # 键位注册表：描述+行为唯一真相（ADR 0007）
-    components/                # Sidebar · DataGrid · QueryEditor · CellView · HelpOverlay · …
+    components/                # Sidebar · DataGrid · QueryEditor · CellView · RecordView · HelpOverlay · …
     completion/                # 自研 tokenizer 补全引擎（纯函数）
     input/ · theme/ · tree/    # 键解码 · 主题/CARET · 树投影
     testing/                   # renderTest：headless TUI 测试基建

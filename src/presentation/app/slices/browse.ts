@@ -90,6 +90,7 @@ const ownRelations = async (
 /** Pop an inspector back to its read-only view, keeping the scroll position —
  *  the one projection both esc and a no-op save must agree on. */
 const backToView = (cv: CellInspect): CellInspect => ({
+  kind: 'cell',
   mode: 'view',
   column: cv.column,
   value: cv.value,
@@ -107,8 +108,9 @@ export type BrowseActions = Pick<
   AppState,
   | 'clickGrid'
   | 'openCell'
-  | 'closeCell'
-  | 'scrollCell'
+  | 'openRecord'
+  | 'closeInspector'
+  | 'scrollInspector'
   | 'scrollStructure'
   | 'setStructureViewport'
   | 'setMainTab'
@@ -311,7 +313,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     const preview = active ? asEditPreviewable(active) : null;
     set({
       mode: 'confirm',
-      cellView: null,
+      inspector: null,
       error: null,
       pending: {
         title: `Update ${columns.join(', ')} in ${ref.name}?`,
@@ -331,9 +333,9 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     });
   };
 
-  const finishNoChange = (cellView: CellInspect): void => {
+  const finishNoChange = (cell: CellInspect): void => {
     set({
-      cellView: backToView(cellView),
+      inspector: backToView(cell),
       notice: 'no change',
       error: null,
     });
@@ -359,15 +361,37 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       const column = result?.columns[gridCol]?.name;
       if (!result || !column) return;
       const value = result.rows[gridRow]?.[gridCol] ?? null;
-      set({ cellView: { column, value, offset: 0, mode: 'view' } });
+      set({
+        inspector: { kind: 'cell', column, value, offset: 0, mode: 'view' },
+      });
     },
 
-    closeCell: () => set({ cellView: null }),
+    openRecord: () => {
+      const { result, gridRow, page, surface } = get();
+      const row = result?.rows[gridRow];
+      if (!result || !row) return;
+      set({
+        inspector: {
+          kind: 'record',
+          columns: result.columns,
+          row,
+          rowNumber: (surface === 'browse' ? page.offset : 0) + gridRow + 1,
+          offset: 0,
+        },
+      });
+    },
 
-    scrollCell: (delta) =>
+    closeInspector: () => set({ inspector: null }),
+
+    scrollInspector: (delta) =>
       set((s) =>
-        s.cellView
-          ? { cellView: { ...s.cellView, offset: Math.max(0, s.cellView.offset + delta) } }
+        s.inspector
+          ? {
+              inspector: {
+                ...s.inspector,
+                offset: Math.max(0, s.inspector.offset + delta),
+              },
+            }
           : {},
       ),
 
@@ -558,8 +582,9 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         structure,
         structureRelations,
         current,
-        cellView,
+        inspector,
       } = get();
+      const cell = inspector?.kind === 'cell' ? inspector : null;
       const column = result?.columns[gridCol]?.name;
       if (!result || !column || !current) return;
       if (pkColumns.length === 0) {
@@ -591,8 +616,8 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         ? columnsOf(structure)
         : [];
       const described = describedColumns.find((candidate) => candidate.name === column);
-      const offset = cellView?.offset ?? 0;
-      const view: CellInspect = { mode: 'view', column, value, offset };
+      const offset = cell?.offset ?? 0;
+      const view: CellInspect = { kind: 'cell', mode: 'view', column, value, offset };
       const row = result.rows[gridRow];
       if (!row) return;
       const rowValues = new Map<string, CellValue>();
@@ -636,7 +661,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         const canClear = relation.columns.every(
           (name) => describedColumns.find((candidate) => candidate.name === name)?.nullable,
         );
-        set({ cellView: view, error: null });
+        set({ inspector: view, error: null });
         void get().openReferencePicker(
           {
             prompt: `${relation.columns.join(', ')} → ${relation.to.name}`,
@@ -674,7 +699,8 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       if (choiceList.length > (described?.nullable ? 1 : 0)) {
         const selected = choiceList.findIndex((choice) => Object.is(choice.value, value));
         set({
-          cellView: {
+          inspector: {
+            kind: 'cell',
             mode: 'edit',
             column,
             value,
@@ -698,7 +724,8 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       const raw = cellEditText(value);
       const seedText = jsonCanonical ? (prettyJson(raw) ?? raw) : raw;
       set({
-        cellView: {
+        inspector: {
+          kind: 'cell',
           mode: 'edit',
           column,
           value,
@@ -723,26 +750,38 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     // (esc). The inspector stays open: editing is only entered from view (`e`),
     // so esc always pops back to where the edit began. A no-op if nothing's open.
     cancelEdit: () =>
-      set((s) => (s.cellView ? { cellView: backToView(s.cellView), error: null } : {})),
+      set((s) =>
+        s.inspector?.kind === 'cell'
+          ? { inspector: backToView(s.inspector), error: null }
+          : {},
+      ),
 
     submitEdit: (draft: CellTextDraft) => {
-      const { cellView } = get();
-      if (cellView?.mode !== 'edit' || cellView.editor.kind !== 'text') {
-        set({ mode: 'normal', cellView: null });
+      const { inspector } = get();
+      if (
+        inspector?.kind !== 'cell' ||
+        inspector.mode !== 'edit'
+      ) {
+        set({ mode: 'normal', inspector: null });
         return;
       }
-      const { editor } = cellView;
+      const cell = inspector;
+      const editor = cell.editor;
+      if (editor.kind !== 'text') {
+        set({ mode: 'normal', inspector: null });
+        return;
+      }
       if (draft.kind === 'null') {
         if (!editor.allowNull) {
-          set({ error: appError(`${cellView.column} does not accept NULL`) });
+          set({ error: appError(`${cell.column} does not accept NULL`) });
           return;
         }
-        if (cellView.value === null) {
-          finishNoChange(cellView);
+        if (cell.value === null) {
+          finishNoChange(cell);
           return;
         }
-        stageUpdate(cellView.ref, cellView.rowKey, [
-          { column: cellView.column, value: null },
+        stageUpdate(cell.ref, cell.rowKey, [
+          { column: cell.column, value: null },
         ]);
         return;
       }
@@ -751,7 +790,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         // reformatting, not the user's edit. Plain columns keep save-always
         // semantics (a deliberate re-save can fire ON UPDATE triggers).
         if (editor.seed.kind === 'value' && draft.text === editor.seed.text) {
-          finishNoChange(cellView);
+          finishNoChange(cell);
           return;
         }
         // A jsonCanonical column would reject malformed JSON anyway — fail
@@ -761,44 +800,50 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
           return;
         }
       }
-      stageUpdate(cellView.ref, cellView.rowKey, [
+      stageUpdate(cell.ref, cell.rowKey, [
         {
-          column: cellView.column,
+          column: cell.column,
           value: editor.jsonCanonical
             ? draft.text
-            : cellDraftValue(draft.text, cellView.value),
+            : cellDraftValue(draft.text, cell.value),
         },
       ]);
     },
 
     moveCellChoice: (delta) =>
       set((state) => {
-        const cell = state.cellView;
-        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        const cell = state.inspector;
+        if (cell?.kind !== 'cell' || cell.mode !== 'edit' || cell.editor.kind !== 'choice') {
+          return {};
+        }
         const filtered = choiceValues(cell.editor.choices, cell.editor.query);
         const index = clampChoiceIndex(filtered.length, cell.editor.index + delta);
         return index === null
           ? {}
-          : { cellView: { ...cell, editor: { ...cell.editor, index } } };
+          : { inspector: { ...cell, editor: { ...cell.editor, index } } };
       }),
 
     selectCellChoice: (requestedIndex) =>
       set((state) => {
-        const cell = state.cellView;
-        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        const cell = state.inspector;
+        if (cell?.kind !== 'cell' || cell.mode !== 'edit' || cell.editor.kind !== 'choice') {
+          return {};
+        }
         const filtered = choiceValues(cell.editor.choices, cell.editor.query);
         const index = clampChoiceIndex(filtered.length, requestedIndex);
         return index === null
           ? {}
-          : { cellView: { ...cell, editor: { ...cell.editor, index } } };
+          : { inspector: { ...cell, editor: { ...cell.editor, index } } };
       }),
 
     setCellChoiceQuery: (query) =>
       set((state) => {
-        const cell = state.cellView;
-        if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return {};
+        const cell = state.inspector;
+        if (cell?.kind !== 'cell' || cell.mode !== 'edit' || cell.editor.kind !== 'choice') {
+          return {};
+        }
         return {
-          cellView: {
+          inspector: {
             ...cell,
             editor: { ...cell.editor, query, index: 0 },
           },
@@ -806,8 +851,10 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
       }),
 
     applyCellChoice: () => {
-      const cell = get().cellView;
-      if (cell?.mode !== 'edit' || cell.editor.kind !== 'choice') return;
+      const cell = get().inspector;
+      if (cell?.kind !== 'cell' || cell.mode !== 'edit' || cell.editor.kind !== 'choice') {
+        return;
+      }
       const selected = choiceValues(cell.editor.choices, cell.editor.query)[cell.editor.index];
       if (!selected) return;
       if (Object.is(selected.value, cell.value)) {

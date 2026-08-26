@@ -39,7 +39,12 @@ import { createConnFormSlice } from './slices/connForm.ts';
 import { createBrowseSlice, PAGE_SIZE } from './slices/browse.ts';
 import { createEditorSlice } from './slices/editor.ts';
 import { createTreeSlice } from './slices/tree.ts';
-import type { ResultSet, CellValue } from '../../domain/datasource/ResultSet.ts';
+import type {
+  CellValue,
+  ColumnMeta,
+  ResultSet,
+  Row,
+} from '../../domain/datasource/ResultSet.ts';
 import {
   firstPage,
   type Page,
@@ -251,10 +256,11 @@ export type CellEditor =
       readonly index: number;
     };
 
-/** The full-cell inspector overlay: one self-contained slice. Editing selects
- * one editor shape from declared field facts instead of accumulating flags. */
+/** The full-cell inspector state. Editing selects one editor shape from
+ * declared field facts instead of accumulating flags. */
 export type CellInspect =
   | {
+      readonly kind: 'cell';
       readonly mode: 'view';
       readonly column: string;
       readonly value: CellValue;
@@ -262,6 +268,7 @@ export type CellInspect =
       readonly offset: number;
     }
   | {
+      readonly kind: 'cell';
       readonly mode: 'edit';
       readonly column: string;
       readonly value: CellValue;
@@ -275,6 +282,22 @@ export type CellInspect =
        *  at save time may no longer be this cell. */
       readonly rowKey: RowKey;
     };
+
+/** A read-only snapshot of one loaded result row. It captures positional
+ * columns and values together, so duplicate query column names remain distinct
+ * and later grid movement cannot silently change the open record. */
+export interface RecordInspect {
+  readonly kind: 'record';
+  readonly columns: readonly ColumnMeta[];
+  readonly row: Row;
+  /** One-based position in the browsed table window or query result. */
+  readonly rowNumber: number;
+  /** First visible display line of the vertically-expanded record. */
+  readonly offset: number;
+}
+
+/** Exactly one inspector can own input at a time. */
+export type Inspector = CellInspect | RecordInspect;
 
 /** Search state for the global action palette. The available actions themselves
  * stay derived from keymap + current capabilities, never duplicated in store. */
@@ -402,8 +425,8 @@ export interface AppState {
   dialogMaxScroll: number;
   /** F1 action search, or null when the workbench owns input normally. */
   actionPalette: ActionPaletteState | null;
-  /** The cell inspector overlay, or null when closed. */
-  cellView: CellInspect | null;
+  /** The active cell/record inspector overlay, or null when closed. */
+  inspector: Inspector | null;
 
   // ── query editor ──
   /** Editor text — the store's MIRROR of the native <textarea>'s buffer (the
@@ -460,9 +483,11 @@ export interface AppState {
   clickGrid: (row: number | null, col?: number) => void;
   /** Open the full-value inspector for the cell under the grid cursor. */
   openCell: () => void;
-  closeCell: () => void;
+  /** Open a read-only snapshot of every value in the row under the cursor. */
+  openRecord: () => void;
+  closeInspector: () => void;
   /** Scroll the open inspector by `delta` lines (clamped at the top). */
-  scrollCell: (delta: number) => void;
+  scrollInspector: (delta: number) => void;
   /** The flattened, currently-visible sidebar tree rows. */
   treeRows: () => TreeRow[];
   treeUp: () => void;
@@ -867,7 +892,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         structureRelations: [],
         structureError: null,
         structureScroll: 0,
-        cellView: null,
+        inspector: null,
         rowInsert: null,
         referencePicker: null,
         queryText: '',
@@ -952,7 +977,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       dialogScroll: 0,
       dialogMaxScroll: 0,
       actionPalette: null,
-      cellView: null,
+      inspector: null,
 
       queryText: '',
       editorCaret: 0,
@@ -1100,7 +1125,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           result: null,
           statement: null,
           filterReturnPoint: null,
-          cellView: null,
+          inspector: null,
           rowInsert: null,
           referencePicker: null,
           rootExpanded: true,

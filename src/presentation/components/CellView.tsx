@@ -10,7 +10,7 @@
  *
  * The panel adapts to the value up to a terminal-relative cap; scrolling never
  * changes its geometry for the same opened value.
- * Pure projection of the store's `cellView` slice; the store keeps no edit draft
+ * Pure projection of the store's cell inspector state; the store keeps no edit draft
  * — submitEdit reads the widget's text on save. Shortcut behaviour and the
  * rendered footer both come from the keymap; App passes the current `hints`.
  */

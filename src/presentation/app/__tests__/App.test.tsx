@@ -373,6 +373,28 @@ test('y in the results grid copies the focused cell directly', async () => {
   h.cleanup();
 });
 
+test('v opens every value in the current row and esc restores the grid cursor', async () => {
+  const h = await renderApp();
+  await h.until((f) => f.includes('widget'));
+  h.enter();
+  await h.until((f) => f.includes('label'));
+  h.press('j');
+  await h.until((f) => f.includes('↕2'));
+
+  h.press('v');
+  await h.until((f) => f.includes('⊞ record'));
+  const inspector = h.frame();
+  expect(inspector).toContain('row 2 · 3 columns');
+  expect(inspector).toContain('1  id');
+  expect(inspector).toContain('2  label');
+  expect(inspector).toContain('3  qty');
+
+  h.esc();
+  await h.until((f) => !f.includes('⊞ record'));
+  expect(h.frame()).toContain('↕2');
+  h.cleanup();
+});
+
 test('y in the cell inspector copies the full value to the clipboard', async () => {
   const copied: string[] = [];
   const h = await renderApp({ write: (t) => copied.push(t) });

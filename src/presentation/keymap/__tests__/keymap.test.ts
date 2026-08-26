@@ -4,7 +4,7 @@ import type { ContextInput, KeyFlags } from '../keymap.ts';
 import type { AppState } from '../../app/store.ts';
 
 const base: ContextInput = {
-  cellView: null,
+  inspector: null,
   mode: 'normal',
   focus: 'grid',
   surface: 'browse',
@@ -25,15 +25,19 @@ const keyFlags = (over: Partial<KeyFlags> = {}): KeyFlags => ({
 });
 
 test('deriveContext follows a strict precedence: cell inspector wins over input modes', () => {
-  expect(deriveContext({ ...base, cellView: { mode: 'view' }, mode: 'filter' })).toBe('cell');
+  expect(deriveContext({ ...base, inspector: { kind: 'cell', mode: 'view' }, mode: 'filter' })).toBe('cell');
 });
 
 test('the cell inspector splits view from edit by its own mode', () => {
-  expect(deriveContext({ ...base, cellView: { mode: 'view' } })).toBe('cell');
-  expect(deriveContext({ ...base, cellView: { mode: 'edit' } })).toBe('cellEdit');
+  expect(deriveContext({ ...base, inspector: { kind: 'cell', mode: 'view' } })).toBe('cell');
+  expect(deriveContext({ ...base, inspector: { kind: 'cell', mode: 'edit' } })).toBe('cellEdit');
   expect(
-    deriveContext({ ...base, cellView: { mode: 'edit', editor: { kind: 'choice' } } }),
+    deriveContext({ ...base, inspector: { kind: 'cell', mode: 'edit', editor: { kind: 'choice' } } }),
   ).toBe('cellChoice');
+});
+
+test('the record inspector owns a distinct read-only context', () => {
+  expect(deriveContext({ ...base, inspector: { kind: 'record' } })).toBe('record');
 });
 
 test('deriveContext ranks the input modes above pane focus', () => {
@@ -121,7 +125,7 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     current: null,
     error: null,
     errorDismissed: null,
-    cellView: null,
+    inspector: null,
     mode: 'normal',
     focus: 'grid',
     surface: 'browse',
@@ -140,6 +144,7 @@ const stub = (over: Partial<AppState> = {}): AppState =>
     setActionQuery: mock(() => {}),
     moveAction: mock(() => {}),
     scrollDialog: mock(() => {}),
+    openRecord: mock(() => {}),
     ...over,
   }) as unknown as AppState;
 
@@ -287,7 +292,7 @@ test('dispatchKey: the cell choice editor moves, chooses, and returns to view', 
   const applyCellChoice = mock(() => {});
   const cancelEdit = mock(() => {});
   const s = stub({
-    cellView: { mode: 'edit', editor: { kind: 'choice' } } as AppState['cellView'],
+    inspector: { kind: 'cell', mode: 'edit', editor: { kind: 'choice' } } as AppState['inspector'],
     moveCellChoice,
     applyCellChoice,
     cancelEdit,
@@ -527,10 +532,19 @@ test('dispatchKey: y in an empty grid has nothing to copy', () => {
   expect(e.copy).not.toHaveBeenCalled();
 });
 
+test('dispatchKey: v opens the current record from the grid', () => {
+  const openRecord = mock(() => {});
+  const s = stub({ openRecord });
+
+  dispatchKey(s, key({ name: 'v', sequence: 'v' }), env());
+
+  expect(openRecord).toHaveBeenCalledTimes(1);
+});
+
 test('dispatchKey: y in the cell inspector copies the full value', () => {
-  // The inspector owns input (cellView set → 'cell' context); y yanks the whole
+  // The inspector owns input (inspector set → 'cell' context); y yanks the whole
   // formatted value to the injected clipboard, not the truncated on-screen slice.
-  const s = stub({ cellView: { column: 'name', value: 'gamma', offset: 0, mode: 'view' } } as Partial<AppState>);
+  const s = stub({ inspector: { kind: 'cell', column: 'name', value: 'gamma', offset: 0, mode: 'view' } } as Partial<AppState>);
   const e = env();
   dispatchKey(s, key({ name: 'y', sequence: 'y' }), e);
   expect(e.copy).toHaveBeenCalledTimes(1);
@@ -538,16 +552,41 @@ test('dispatchKey: y in the cell inspector copies the full value', () => {
 });
 
 test('dispatchKey: q closes the cell inspector instead of quitting', () => {
-  const closeCell = mock(() => {});
+  const closeInspector = mock(() => {});
   const s = stub({
-    cellView: { column: 'name', value: 'gamma', offset: 0, mode: 'view' },
-    closeCell,
+    inspector: { kind: 'cell', column: 'name', value: 'gamma', offset: 0, mode: 'view' },
+    closeInspector,
   } as Partial<AppState>);
   const e = env();
 
   dispatchKey(s, key({ name: 'q', sequence: 'q' }), e);
-  expect(closeCell).toHaveBeenCalledTimes(1);
+  expect(closeInspector).toHaveBeenCalledTimes(1);
   expect(e.quit).not.toHaveBeenCalled();
+});
+
+test('dispatchKey: the record inspector scrolls and closes without moving the grid', () => {
+  const scrollInspector = mock((_delta: number) => {});
+  const closeInspector = mock(() => {});
+  const s = stub({
+    inspector: {
+      kind: 'record',
+      columns: [{ name: 'id' }],
+      row: [1],
+      rowNumber: 1,
+      offset: 0,
+    },
+    scrollInspector,
+    closeInspector,
+  } as Partial<AppState>);
+
+  dispatchKey(s, key({ name: 'j', sequence: 'j' }), env());
+  dispatchKey(s, key({ name: 'k', sequence: 'k' }), env());
+  dispatchKey(s, key({ name: 'escape' }), env());
+
+  expect(scrollInspector).toHaveBeenNthCalledWith(1, 1);
+  expect(scrollInspector).toHaveBeenNthCalledWith(2, -1);
+  expect(closeInspector).toHaveBeenCalledTimes(1);
+  expect(s.gridDown).not.toHaveBeenCalled();
 });
 
 test('dispatchKey: the DDL context scrolls the structure and toggles the tab', () => {

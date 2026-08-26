@@ -24,7 +24,7 @@ Work with databases in your terminal the way lazygit works with git: connect, br
 - 🤖 **NL→SQL**: press `^G`, describe a query or INSERT, and the LLM generates SQL **placed into the editor for review** (never auto-executed); if a declared foreign key needs a specific parent, choose it in the searchable picker instead of accepting a placeholder; `↑/↓` recalls submitted prompts, `esc` cancels, and `^F` repairs a failed statement for review
 - 🗂️ **Connection management**: multi-connection config · create / edit / test connections in-TUI · passwords stored separately from config (optional OS Keychain) · **SSH tunnel** to databases behind a bastion (key/agent auth, `~/.ssh/config` aliases work)
 - 🔎 **Action search**: `F1` searches and runs the actions available in the current context; the palette, footer, help and shortcuts all derive from the same capability-gated keymap
-- 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell inspector (long text wraps by display width, no CJK truncation)
+- 🖱️ **Modern terminal UX**: mouse / scroll wheel · clickable Data/DDL tabs, sortable headers and completion candidates · system-clipboard copy · scrollable long dialogs · narrow-terminal-safe overlays · full-cell and whole-record inspectors (long text wraps by display width, no CJK truncation)
 
 ## 📦 Installation
 
@@ -147,6 +147,7 @@ Failures (a refused write, a lost connection, a failed export…) pop an error d
 | `0` / `$` | Jump to first / last column |
 | `^U` / `^D` | Half page up / down |
 | `⏎` | Inspect the full cell value |
+| `v` | Inspect every value in the current row |
 | `y` | Copy the focused cell's full value to the clipboard |
 | `a` | Browse the selected table (`SELECT *`) |
 | `s` | Cycle sort (asc → desc → none) |
@@ -244,6 +245,15 @@ The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses
 | `q` / `esc` / `⏎` | Close |
 
 Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` reviews the exact `UPDATE`, `^N` selects database `NULL` when allowed, and `^E` selects an empty string. NULL and `''` are distinct states. Declared enum and boolean fields use a searchable closed-value picker. A declared foreign key opens the parent-row picker and updates every column of a composite key together. Database-generated columns remain read-only; when the source cannot declare richer field facts, editing conservatively falls back to text. Every change still passes through the existing `y/n` statement confirmation.
+
+**Record inspector**
+
+| Key | Action |
+|----|------|
+| `j` / `k` · `↑` / `↓` | Scroll the vertically expanded record |
+| `q` / `esc` / `⏎` | Close |
+
+`v` captures the current loaded result row and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON and binary previews stay visibly distinct. The snapshot is read-only and works for both table browsing and arbitrary query results without re-querying the database.
 
 **New / edit connection form**
 

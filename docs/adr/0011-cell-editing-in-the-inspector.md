@@ -59,3 +59,9 @@ view 面会美化 JSON;edit 面**按原始值编辑**(`cellEditText`,不美化)�
 - picker 接受调用者注入的完成命令，只负责返回声明键；Quick Add、Ask AI 和 cell edit 的后续动作留在各自 slice，不在共享组件里增长消费者分支。
 
 写回端口、事务与二次确认未变；所有编辑器都冻结打开时的 object ref 与 row key，再走同一个 `RowPatch → previewUpdate → y/n → updateRow` 路径。
+
+## 补记（2026-08-26）：统一检查器状态与只读记录视图
+
+网格新增 `v` 打开的只读 record inspector：它冻结当前已加载 `ResultSet` 的列、行值与显示行号，按位置纵向展示全部字段，不重新访问数据库。按位置保存是查询结果的必要契约——JOIN 可以产生重名列，转成以列名为 key 的对象会丢数据。长值沿用 cell inspector 的格式化、显示宽度换行和滚动窗口；空字符串、NULL、JSON 与二进制预览保持可区分。
+
+为避免 `cellView + rowView` 两份可同时为真的状态，顶层改为 `Inspector = CellInspect | RecordInspect`，由 `kind:'cell' | 'record'` 唯一判别；原 cell 的 `view → edit → confirm` 栈仍完整收在 `cell` 分支内，写回路径与端口未变。record 分支只有快照与滚动位置，保持只读；连续换行浏览、整行复制和编辑入口不进入本次范围。

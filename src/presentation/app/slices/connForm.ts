@@ -71,7 +71,7 @@ const fieldsForDriver = (driver: DriverId): ConnFormField[] => {
     { key: 'host', label: 'Host', value: 'localhost' },
     { key: 'port', label: 'Port', value: DEFAULT_PORT[driver], numeric: true },
     { key: 'user', label: 'User', value: '', ...auth },
-    { key: 'password', label: 'Password', value: '', secret: true },
+    { key: 'password', label: 'Password', value: '', secret: true, hint: '^R reveal' },
   ];
   const ssh: ConnFormField[] = [
     { key: 'ssh', label: 'SSH', value: '', hint: 'user@host[:port], optional' },
@@ -281,7 +281,7 @@ export type ConnFormActions = Pick<
   | 'beginEditConnection'
   | 'beginRemoveConnection'
   | 'connFormSetField'
-  | 'connFormType'
+  | 'connFormInsert'
   | 'connFormBackspace'
   | 'connFormMove'
   | 'connFormCycle'
@@ -365,13 +365,13 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
     },
 
     // The non-secret fields are native <input>s that own their own editing;
-    // the dispatcher only routes raw chars here for the masked secret field,
-    // so these no-op unless the focused field is actually secret.
-    connFormType: (ch) => {
+    // the dispatchers route typed and pasted text here only for the masked
+    // secret field, so this no-ops unless that field is focused.
+    connFormInsert: (text) => {
       const f = get().connForm;
       if (!f || !f.fields[f.index]?.secret) return;
       const fields = f.fields.map((field, i) =>
-        i === f.index ? { ...field, value: field.value + ch } : field,
+        i === f.index ? { ...field, value: field.value + text } : field,
       );
       set({ connForm: { ...f, fields, probe: null } });
     },

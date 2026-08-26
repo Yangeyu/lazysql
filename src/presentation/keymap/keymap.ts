@@ -13,7 +13,8 @@
  * key that isn't advertised genuinely does nothing.
  */
 
-import type { KeyEvent } from '@opentui/core';
+import { decodePasteBytes, stripAnsiSequences } from '@opentui/core';
+import type { KeyEvent, PasteEvent } from '@opentui/core';
 import { formatRecordJson } from '../../domain/export/RowFormatter.ts';
 import type { AppState, Focus, Mode, SurfaceKind, MainTab } from '../app/store.ts';
 import type { EnumPickerState } from '../app/slices/rowInsert.ts';
@@ -196,11 +197,11 @@ export interface KeyBinding {
   readonly footer?: string;
 }
 
-/** Raw char entry for a field with no native <input> of its own — only the
+/** Text entry for a field with no native <input> of its own — only the
  *  connection form's masked secret field, which is store-rendered as bullets.
  *  Kept off the documented `bindings` so it never clutters the footer. */
 export interface TextEntry {
-  readonly onChar: (s: AppState, ch: string) => void;
+  readonly onInsert: (s: AppState, text: string) => void;
   readonly onErase: (s: AppState) => void;
 }
 
@@ -444,7 +445,10 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '⏎', hint: 'save', desc: 'Save — or press the focused button', match: ['return'], run: (s) => void s.connFormSubmit() },
       { keys: 'esc', hint: 'cancel', footer: 'esc close form', desc: 'Cancel', match: ['escape'], run: (s) => s.connFormCancel() },
     ],
-    text: { onChar: (s, ch) => s.connFormType(ch), onErase: (s) => s.connFormBackspace() },
+    text: {
+      onInsert: (s, text) => s.connFormInsert(text),
+      onErase: (s) => s.connFormBackspace(),
+    },
   },
   record: {
     title: 'Record inspector',
@@ -780,6 +784,19 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
   // still routes is the connection form's masked secret field (no input there).
   if (group.text) {
     if (key.name === 'backspace' || key.name === 'delete') group.text.onErase(s);
-    else if (ch !== null) group.text.onChar(s, ch);
+    else if (ch !== null) group.text.onInsert(s, ch);
   }
+};
+
+/** Route bracketed paste to the one editable field without a native input.
+ * Native inputs keep their own paste handling; consuming only the focused
+ * secret field prevents this global handler from duplicating their insertion. */
+export const dispatchPaste = (s: AppState, event: PasteEvent): void => {
+  if (s.actionPalette || s.helpOpen || deriveContext(s) !== 'connform') return;
+  const form = s.connForm;
+  if (!form?.fields[form.index]?.secret) return;
+  const text = stripAnsiSequences(decodePasteBytes(event.bytes)).replace(/[\n\r]/g, '');
+  if (!text) return;
+  event.preventDefault();
+  s.connFormInsert(text);
 };

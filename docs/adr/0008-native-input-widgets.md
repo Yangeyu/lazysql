@@ -60,8 +60,9 @@ ADR 0007 把可编辑文本建模成自绘的 `TextField { value, cursor }`：st
 - **Driver 成为可聚焦的一行**（`index === DRIVER_ROW`）。`←/→` 只在它聚焦时切换驱动 → 文本框里的 `←/→`
   归还给光标移动，**冲突消除**；驱动显示全称（PostgreSQL）。
 - **密码字段是唯一的例外**：OpenTUI 原生 `<input>` **无掩码能力**（core 无 mask/password/echo），
-  所以这一个 secret 字段仍由 store 渲染成 `•` 圆点（dispatcher 的 `text` 入口只为它路由原始字符，
-  且仅在聚焦字段确为 secret 时生效），并加 `^R` 临时显形以便核对。这是「有特殊意义」的诚实建模。
+  所以这一个 secret 字段仍由 store 渲染成 `•` 圆点。`dispatchKey` 路由键入，`dispatchPaste` 路由独立的
+  bracketed-paste 事件，二者汇入同一个 `connFormInsert(text)`；仅在聚焦字段确为 secret 时生效，并加 `^R`
+  临时显形以便核对。这是「有特殊意义」的诚实建模。
 
 ## 代价 / 边界（记录在案）
 
@@ -70,8 +71,8 @@ ADR 0007 把可编辑文本建模成自绘的 `TextField { value, cursor }`：st
    （拿不到实时值，补全要不到），且 Enter 需改键、↑/↓ 与历史冲突——代价更大，故选 `<input>`。编辑器面板因此固定为 6 行。
    **→ 已被 [ADR 0010](0010-multiline-sql-editor.md) 取代**：复核 0.4.2 后改用 `<textarea>`（`onContentChange`+ref
    替代 `onInput`，Enter 经 `keyBindings` 锁成运行，历史迁 `^P/^N`），多行 + 滚动回归。本条其余 0008 决策不变。
-2. **密码字段不能中间编辑**。掩码在 OpenTUI 里没有原生支持，故 secret 字段是 store 渲染的 append-only 圆点
-   （`^R` 可显形核对）；这是它与其它原生 `<input>` 字段唯一的机制差异，由掩码这一特殊意义决定。
+2. **密码字段不能中间编辑**。掩码在 OpenTUI 里没有原生支持，故 secret 字段是 store 渲染的 append-only 圆点；
+   键入与粘贴都追加到末尾（`^R` 可显形核对）。这是它与其它原生 `<input>` 字段唯一的机制差异，由掩码这一特殊意义决定。
 3. **光标样式已统一**：所有原生 `<input>` 经 `INPUT_CURSOR`（`cursorStyle={{style:'line',blinking:false}}`
    + `cursorColor={accent}`）画成稳定的 accent 竖线；密码字段的字形 `Caret`（`▏` accent）是它在不能用真光标
    处的同形镜像。

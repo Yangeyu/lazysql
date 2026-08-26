@@ -562,8 +562,8 @@ export interface AppState {
   beginRemoveConnection: () => void;
   /** Set a non-secret field's value (the native <input> is controlled). */
   connFormSetField: (key: string, value: string) => void;
-  /** Append/erase for the masked secret field only (no native input there). */
-  connFormType: (ch: string) => void;
+  /** Insert/erase text in the masked secret field (no native input there). */
+  connFormInsert: (text: string) => void;
   connFormBackspace: () => void;
   connFormMove: (delta: 1 | -1) => void;
   /** ←/→: cycles the driver on the Driver row, the focused button on the action

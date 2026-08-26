@@ -137,6 +137,8 @@ test('the password field masks its value; ^R reveals it', async () => {
     await h.flush();
   }
   await h.until((f) => f.includes('› Password')); // focus parked on the secret field
+  const passwordLine = h.frame().split('\n').find((line) => line.includes('› Password'));
+  expect(passwordLine).toContain('(^R reveal)');
   await h.type('pw');
   await h.flush();
 
@@ -146,6 +148,29 @@ test('the password field masks its value; ^R reveals it', async () => {
 
   h.ctrl('r'); // ^R reveal
   await h.until((f) => f.includes('pw'));
+  h.cleanup();
+});
+
+test('the masked password field accepts terminal paste', async () => {
+  const h = await renderTest(<Root connectionService={makeService()} />);
+  await h.until((f) => f.includes('TestDB'));
+
+  h.press('n');
+  await h.until((f) => f.includes('PostgreSQL'));
+  for (let i = 0; i < 5; i++) {
+    h.arrow('down');
+    await h.flush();
+  }
+  await h.until((f) => f.includes('› Password'));
+  await h.paste('pasted-secret');
+  await h.flush();
+
+  const masked = h.frame();
+  expect(masked).toContain('•'.repeat('pasted-secret'.length));
+  expect(masked).not.toContain('pasted-secret');
+
+  h.ctrl('r');
+  await h.until((f) => f.includes('pasted-secret'));
   h.cleanup();
 });
 

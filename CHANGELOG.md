@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.37](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.37) - 2026-09-20
+
+### Bug Fixes
+
+- **connection:** Prefill saved password when editing ([8adf08d](https://github.com/Yangeyu/lazysql/commit/8adf08dbca008b43ca3ad056af80b41aedbe84ea))
+- **datasource:** Restore redis connection and value inspection ([f271208](https://github.com/Yangeyu/lazysql/commit/f271208d3d82b0127a7fe0163770342eecf78f73))
+
+### Documentation
+
+- **repo:** Clarify focused unit testing guidelines ([cf8a6c8](https://github.com/Yangeyu/lazysql/commit/cf8a6c86c9556adff25a9a464db569b10a9cabba))
+
 ## [0.1.36](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.36) - 2026-08-26
 
 ### Features

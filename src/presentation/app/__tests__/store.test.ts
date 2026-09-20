@@ -41,6 +41,7 @@ const fakeSource: DataSource = {
 };
 
 const serviceFor = (profile: ConnectionProfile): ConnectionService => ({
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: async () => ok(fakeSource),
   save: async () => {},
@@ -155,6 +156,7 @@ test('Ask AI pauses for a declared parent row, then resumes with the selected ke
   };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -238,7 +240,7 @@ test('the NL schema context carries column facts and sends a small database whol
   };
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
-    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    connectionService: { readPassword: async () => ok(null), list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
     generator,
     initial: profile,
   });
@@ -329,6 +331,7 @@ test('a focused table beyond the global describe cap keeps its columns and paren
   const profile: ConnectionProfile = { id: 'large', name: 'Large', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -381,7 +384,7 @@ test('cancelling while the catalog is still building spends no provider call', a
 
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
-    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    connectionService: { readPassword: async () => ok(null), list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
     generator: { generate: async () => { calls += 1; return { sql: 'SELECT 1', explanation: '' }; } },
     initial: profile,
   });
@@ -423,7 +426,7 @@ test('an in-flight catalog build is awaited rather than generating with no schem
   let seen: SqlDraftInput | null = null;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'postgres', options: {} };
   const store = createAppStore({
-    connectionService: { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
+    connectionService: { readPassword: async () => ok(null), list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} },
     generator: { generate: async (input) => { seen = input; return { sql: 'SELECT 1', explanation: '' }; } },
     initial: profile,
   });
@@ -1007,6 +1010,7 @@ test('esc cancels an in-flight export: sink aborted, not finalized, cancelled no
   } as unknown as DataSource;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [profile],
     open: async () => ok(source),
     save: async () => {},
@@ -1047,7 +1051,7 @@ test('the export confirm cycles CSV → JSON → SQL for a dialect-backed table'
     insertDump: () => 'INSERT INTO "widget" ...;', // makes it SqlDumpable
   } as unknown as DataSource;
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
-  const service: ConnectionService = { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} };
+  const service: ConnectionService = { readPassword: async () => ok(null), list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} };
   const store = createAppStore({ connectionService: service, initial: profile, exporter: noop });
   await store.getState().init();
   store.setState({ surface: 'browse', current: { name: 'widget', kind: 'table' } });
@@ -1112,7 +1116,7 @@ const browsableSource = (opts?: { sqlDump?: boolean }): DataSource =>
  *  under an expanded Tables category. Returns the connected store. */
 const storeWithTables = async (source: DataSource, exporter: Exporter) => {
   const profile: ConnectionProfile = { id: 'x', name: 'X', driver: 'sqlite', options: {} };
-  const service: ConnectionService = { list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} };
+  const service: ConnectionService = { readPassword: async () => ok(null), list: async () => [profile], open: async () => ok(source), save: async () => {}, remove: async () => {} };
   const store = createAppStore({ connectionService: service, initial: profile, exporter });
   await store.getState().init();
   store.setState({
@@ -1337,6 +1341,7 @@ const capturedEditFixture = async () => {
   };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -1569,6 +1574,7 @@ test('a composite foreign key picker stages every child column atomically', asyn
   };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -1722,6 +1728,7 @@ test('a boolean cell edit saves a real boolean, not the draft text', async () =>
   const profile: ConnectionProfile = { id: 'pg', name: 'PG', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -1879,6 +1886,7 @@ test('a dependents-blocked DROP escalates to a CASCADE confirm, then runs it', a
   const profile: ConnectionProfile = { id: 'pg', name: 'PG', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -1933,6 +1941,7 @@ test('a still-referenced delete fails worded for a human; ! opens its details', 
   const profile: ConnectionProfile = { id: 'pg', name: 'PG', driver: 'postgres', options: {} };
   const store = createAppStore({
     connectionService: {
+      readPassword: async () => ok(null),
       list: async () => [profile],
       open: async () => ok(source),
       save: async () => {},
@@ -2007,6 +2016,7 @@ test('a non-Queryable source gates off the SQL editor and NL→SQL', async () =>
 const mutableService = (initial: ConnectionProfile[]): ConnectionService => {
   let profiles = [...initial];
   return {
+    readPassword: async () => ok(null),
     list: async () => [...profiles],
     open: async () => ok(fakeSource),
     save: async () => {},
@@ -2064,6 +2074,7 @@ const editableService = (initial: ConnectionProfile) => {
   let profiles = [initial];
   const opened: unknown[] = [];
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [...profiles],
     open: async (p) => {
       opened.push(p.options.database);

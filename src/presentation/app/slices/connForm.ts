@@ -202,12 +202,11 @@ const firstMissing = (f: ConnForm): { index: number; label: string } | null => {
   return null;
 };
 
-/** Prefill the driver's fields from a saved profile (for the edit form). The
- *  password is never prefilled — left blank, it keeps the stored secret. */
+/** Prefill non-secret fields; the edit action loads the password separately. */
 const fieldsForProfile = (profile: ConnectionProfile): ConnFormField[] =>
   fieldsForDriver(profile.driver).map((f) => {
     if (f.key === 'name') return { ...f, value: profile.name };
-    if (f.secret) return f; // never echo a stored password
+    if (f.secret) return f;
     // The URL helper never round-trips: prefilling it from a yml-managed
     // options.url would tempt a fill that silently drops that escape hatch.
     if (f.key === 'url') return f;
@@ -234,7 +233,7 @@ const formProfile = (
   f: ConnForm,
 ): { profile: ConnectionProfile; password: string | null } => {
   const val = (k: string) => (f.fields.find((x) => x.key === k)?.value ?? '').trim();
-  const password = val('password') || null;
+  const password = f.fields.find((x) => x.key === 'password')?.value || null;
   const options: Record<string, unknown> = {};
   if (f.driver === 'sqlite') {
     // Store an absolute path so a relative entry (e.g. "data/x.db") can't bind to
@@ -313,18 +312,20 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
       });
     },
 
-    beginEditConnection: () => {
+    beginEditConnection: async () => {
       const row = rowsNow()[get().treeIndex];
       // A connection row edits itself; a category/object row belongs to the
       // active connection, so edit that.
       const id = row?.type === 'connection' ? row.id : get().activeId;
       const profile = id ? get().profiles.find((p) => p.id === id) : null;
       if (!profile) return;
+      const fields = fieldsForProfile(profile);
+      const passwordField = fields.find((f) => f.secret);
       set({
         mode: 'connform',
         connForm: {
           driver: profile.driver,
-          fields: fieldsForProfile(profile),
+          fields,
           index: 0,
           button: SAVE_BUTTON,
           reveal: false,
@@ -332,6 +333,21 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
           probe: null,
           editingId: profile.id,
         },
+      });
+      if (!passwordField) return;
+      const result = await connectionService.readPassword(profile.id);
+      const current = get().connForm;
+      // Field identity survives unrelated edits, but not a password edit or a new form.
+      if (!current?.fields.includes(passwordField)) return;
+      set({
+        connForm: result.ok
+          ? {
+              ...current,
+              fields: current.fields.map((f) =>
+                f === passwordField ? { ...f, value: result.value ?? '' } : f,
+              ),
+            }
+          : { ...current, error: 'Could not load saved password' },
       });
     },
 

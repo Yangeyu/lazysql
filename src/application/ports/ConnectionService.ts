@@ -9,12 +9,14 @@
 
 import type { ConnectionProfile } from '../../domain/connection/ConnectionProfile.ts';
 import type { DataSource } from '../../domain/datasource/DataSource.ts';
-import type { ConnectionError } from '../../domain/errors/errors.ts';
+import type { ConnectionError, DataSourceError } from '../../domain/errors/errors.ts';
 import type { Result } from '../../shared/Result.ts';
 
 export interface ConnectionService {
   /** All saved connection profiles. */
   list(): Promise<ConnectionProfile[]>;
+  /** Read a saved password for editing; null means absent, failure is not absence. */
+  readPassword(id: string): Promise<Result<string | null, DataSourceError>>;
   /** Resolve the profile's secret and open a live, connected DataSource. */
   open(
     profile: ConnectionProfile,

@@ -316,7 +316,8 @@ footer、帮助、真实行为永不漂移。`deriveContext(state)` 是「在哪
 focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input），Ask input 自己持有其鼠标事件；拖拽仍可
 选择/复制，且不改变展开档位。Data/DDL tab、网格表头与补全候选的鼠标事件只调用既有 store action，
 不维护平行状态。连接表单的密码字段仍用 append-only 掩码渲染；`dispatchKey` 与 `dispatchPaste` 都汇入同一个
-`connFormInsert(text)`，其他字段的粘贴仍完全归原生 widget。
+`connFormInsert(text)`，其他字段的粘贴仍完全归原生 widget。编辑连接经 `ConnectionService.readPassword`
+读取已存密码（`Result` 区分读取失败与无密码），默认掩码、`^R` 显示；无密码留空。
 
 收益：① footer/帮助自动生成且永不漂移；② 派发是纯逻辑、脱离终端可测；③ 光标 / 编辑（undo、词操作、选区）
 由经验证的原生内核提供，不自造轮子。

@@ -37,6 +37,7 @@ const profile: ConnectionProfile = {
 // The store reaches connections only through this port; the fake opens the
 // single shared source and auto-connects it via `initial` on init().
 const service: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: async () => ok(source),
   save: async () => {},

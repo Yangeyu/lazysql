@@ -17,6 +17,7 @@ import { Root } from '../Root.tsx';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
 import type { ConnectionProfile } from '../../../domain/connection/ConnectionProfile.ts';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import type { SecretStore } from '../../../application/ports/SecretStore.ts';
 import type { SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
@@ -35,6 +36,7 @@ const profiles: ConnectionProfile[] = [
 
 /** A ConnectionService over the real factory; `saved` captures persisted ones. */
 const makeService = (saved: ConnectionProfile[] = []): ConnectionService => ({
+  readPassword: async () => ok(null),
   list: async () => [...profiles, ...saved],
   open: (p) => openConnection(p, { factory: createDataSource, secrets: noSecrets }),
   save: async (p) => {

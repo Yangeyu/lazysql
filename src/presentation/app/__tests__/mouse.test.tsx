@@ -13,6 +13,7 @@ import { renderTest, type TestHandle } from '../../testing/renderTest.ts';
 import { Root } from '../Root.tsx';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import type { SqlGenerator } from '../../../application/ports/SqlGenerator.ts';
 
@@ -20,6 +21,7 @@ const DB = join(tmpdir(), `lazysql-mouse-${process.pid}.db`);
 const noSecrets = { get: async () => null, set: async () => {}, delete: async () => {} } as any;
 const profile = { id: 't', name: 'TestDB', driver: 'sqlite' as const, options: { file: DB } };
 const svc: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: (p) => openConnection(p, { factory: createDataSource, secrets: noSecrets }),
   save: async () => {},

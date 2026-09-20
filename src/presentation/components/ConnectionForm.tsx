@@ -53,23 +53,18 @@ const SecretField = ({
   field,
   focused,
   reveal,
-  editing,
   width,
 }: {
   field: ConnFormField;
   focused: boolean;
   reveal: boolean;
-  editing: boolean;
   width: number;
 }) => {
   const shown = clip(reveal ? field.value : '•'.repeat(field.value.length), width - 1);
-  // Editing with a blank password keeps the stored secret — say so.
-  const unchanged = field.value.length === 0 && editing ? '(unchanged)' : '';
   return (
     <text wrapMode="none" width={width}>
       <span fg={theme.cyan}>{shown}</span>
       <Caret focused={focused} />
-      {unchanged ? <span fg={theme.muted}> {unchanged}</span> : null}
     </text>
   );
 };
@@ -143,7 +138,6 @@ const ConnectionFormImpl = ({
                 field={f}
                 focused={focused}
                 reveal={form.reveal}
-                editing={editing}
                 width={w}
               />
             ) : focused ? (

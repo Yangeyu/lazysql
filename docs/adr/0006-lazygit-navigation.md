@@ -45,7 +45,7 @@ footer 与帮助自动同步，永不漂移（lazygit 的 cheat-sheet 模式）�
 - **连接状态单一来源**：store 只存 `profiles + activeId`；`connections`（树根）、`connectionName`、
   `dialectLabel` 全是从这二者**派生**（`toConnNodes`），不另存——杜绝重叠字段与「条件式数据来源」。
 - 连接根行：活动者（`●`）折叠展开其 schema；非活动者（`○`）`Enter` 即连接（切换）。
-- **store 绝不碰 driver/repo/secret**：它只依赖注入的应用端口 `ConnectionService`（`list/open/save/remove`，
+- **store 绝不碰 driver/repo/secret**：它只依赖注入的应用端口 `ConnectionService`（`list/readPassword/open/save/remove`，
   与 `SqlGenerator` 同构），store 自身的 `connect/disconnect/saveConnection` 动作调端口完成连接生命周期；
   组合根（`main.tsx`）把 repo/secrets/factory 装配成该端口的实现。
 - **`Root` 退化为薄壳**：`createAppStore({ connectionService, generator, initial })` + render + teardown 断连——

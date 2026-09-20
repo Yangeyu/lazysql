@@ -43,6 +43,7 @@ const fake: DataSource & SchemaIntrospectable = {
 };
 
 const service: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: async () => ok(fake),
   save: async () => {},

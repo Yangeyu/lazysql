@@ -15,12 +15,14 @@ import { renderTest } from '../../testing/renderTest.ts';
 import { Root } from '../Root.tsx';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 
 const DB = join(tmpdir(), `lazysql-objdetail-${process.pid}.db`);
 const noSecrets = { get: async () => null, set: async () => {}, delete: async () => {} } as any;
 const profile = { id: 'o', name: 'ObjDB', driver: 'sqlite' as const, options: { file: DB } };
 const svc: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: (p) => openConnection(p, { factory: createDataSource, secrets: noSecrets }),
   save: async () => {},

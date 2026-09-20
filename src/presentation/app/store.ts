@@ -556,7 +556,7 @@ export interface AppState {
   removeConnection: (id: string) => Promise<void>;
   beginNewConnection: () => void;
   /** Edit the connection under the cursor: open the form prefilled from it. */
-  beginEditConnection: () => void;
+  beginEditConnection: () => Promise<void>;
   /** Stage a confirm to remove the connection under the cursor (a no-op unless the
    *  cursor is on a connection row). Confirming deletes its profile and secret. */
   beginRemoveConnection: () => void;

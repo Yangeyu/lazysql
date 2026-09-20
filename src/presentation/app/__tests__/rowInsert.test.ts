@@ -56,6 +56,7 @@ test('cancelling review and a failed write both return to the intact insert draf
     previewDelete: () => 'DELETE',
   } satisfies DataSource & RowEditable & EditPreviewable & Record<string, unknown>;
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [profile],
     open: async () => ok(source),
     save: async () => {},
@@ -170,6 +171,7 @@ test('Quick Add generates one stable program ID and binds a selected parent key'
     previewDelete: () => 'DELETE',
   } as unknown as DataSource & RowEditable & EditPreviewable;
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [profile],
     open: async () => ok(source),
     save: async () => {},
@@ -315,6 +317,7 @@ test('a declared enum column picks its value instead of accepting free text', as
     previewDelete: () => 'DELETE',
   } as unknown as DataSource & RowEditable & EditPreviewable;
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [profile],
     open: async () => ok(source),
     save: async () => {},
@@ -461,6 +464,7 @@ test('reopening a bound reference keeps the full list and lands on the row beyon
     previewDelete: () => 'DELETE',
   } satisfies DataSource & RowEditable & EditPreviewable & Record<string, unknown>;
   const pageService: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [profile],
     open: async () => ok(source),
     save: async () => {},

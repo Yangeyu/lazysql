@@ -45,6 +45,7 @@ const fakePg: DataSource & SchemaIntrospectable = {
 };
 
 const service: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [pgProfile],
   open: async () => ok(fakePg),
   save: async () => {},

@@ -27,6 +27,7 @@ const fakeSource: DataSource = {
 };
 
 const serviceWith = (open: ConnectionService['open']): ConnectionService => ({
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open,
   save: async () => {},

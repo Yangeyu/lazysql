@@ -27,6 +27,7 @@ const fakeSource: DataSource = {
 const storeWith = () => {
   const saved: ConnectionProfile[] = [];
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [...saved],
     open: async () => ok(fakeSource),
     save: async (p) => {

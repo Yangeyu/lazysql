@@ -95,6 +95,7 @@ const waitForCatalog = async (
   database: EvalDatabase,
 ): Promise<ReturnType<typeof createAppStore>> => {
   const service: ConnectionService = {
+    readPassword: async () => ok(null),
     list: async () => [database.profile],
     open: async () => ok(database.source),
     save: async () => {},

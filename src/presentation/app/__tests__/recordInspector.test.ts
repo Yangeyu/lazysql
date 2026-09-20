@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import { createAppStore } from '../store.ts';
 
 const service: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [],
   open: async () => {
     throw new Error('not used');

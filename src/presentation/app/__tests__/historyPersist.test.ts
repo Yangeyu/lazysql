@@ -13,6 +13,7 @@ import { rmSync } from 'node:fs';
 import { createAppStore, HISTORY_LIMIT } from '../store.ts';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 import type { QueryHistoryStore } from '../../../application/ports/QueryHistoryStore.ts';
 
@@ -23,6 +24,7 @@ afterAll(() => rmSync(DB, { force: true }));
 const noSecrets = { get: async () => null, set: async () => {}, delete: async () => {} } as any;
 const profile = { id: 'h', name: 'HistDB', driver: 'sqlite' as const, options: { file: DB } };
 const svc: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: (p) => openConnection(p, { factory: createDataSource, secrets: noSecrets }),
   save: async () => {},

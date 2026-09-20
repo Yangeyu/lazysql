@@ -43,6 +43,7 @@ import type { SecretStore } from './application/ports/SecretStore.ts';
 import type { ConnectionService } from './application/ports/ConnectionService.ts';
 import type { SqlGenerator } from './application/ports/SqlGenerator.ts';
 import type { ConnectionProfile } from './domain/connection/ConnectionProfile.ts';
+import { attempt } from './domain/errors/errors.ts';
 
 const DEFAULT_CONFIG = `# lazysql connections.
 # Passwords are NOT stored here — they live in secrets.json (chmod 600).
@@ -183,6 +184,7 @@ if (invocation.kind === 'open') {
 // under the profile id and never touches the YAML.
 const connectionService: ConnectionService = {
   list: () => repo.list(),
+  readPassword: (id) => attempt(() => secrets.get(id)),
   open: (profile) =>
     openConnection(profile, { factory: createDataSource, secrets }),
   save: async (profile, password) => {

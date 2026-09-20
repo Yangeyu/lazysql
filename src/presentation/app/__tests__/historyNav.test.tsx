@@ -17,12 +17,14 @@ import { App } from '../App.tsx';
 import { createAppStore } from '../store.ts';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
+import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
 
 const DB = join(tmpdir(), `lazysql-histnav-${process.pid}.db`);
 const noSecrets = { get: async () => null, set: async () => {}, delete: async () => {} } as never;
 const profile = { id: 't', name: 'HistDB', driver: 'sqlite' as const, options: { file: DB } };
 const svc: ConnectionService = {
+  readPassword: async () => ok(null),
   list: async () => [profile],
   open: (p) => openConnection(p, { factory: createDataSource, secrets: noSecrets }),
   save: async () => {},

@@ -78,7 +78,7 @@ const fieldsForDriver = (driver: DriverId): ConnFormField[] => {
     { key: 'sshKey', label: 'SSH key', value: '', hint: 'key path, optional' },
   ];
   return driver === 'redis'
-    ? [...common, { key: 'db', label: 'DB', value: '0', numeric: true, hint: 'index 0–15' }, ...ssh]
+    ? [...common, { key: 'db', label: 'DB', value: '0', numeric: true, hint: 'index ≥ 0' }, ...ssh]
     : [
         ...common,
         {

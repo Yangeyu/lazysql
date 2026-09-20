@@ -1,8 +1,7 @@
 /**
  * Browse feature slice — everything behind the results grid's browse surface:
  * opening an object, paged/sorted/filtered loads (with the navigation-epoch
- * race guard), grid cursor movement, the cell inspector, and row edit/delete
- * staging. Extracted from the store's single closure; the store root composes
+ * race guard), grid cursor movement, and row edit/delete staging. Extracted from the store's single closure; the store root composes
  * it and borrows `openObject`/`loadStructure` for the tree actions.
  */
 
@@ -108,11 +107,6 @@ export interface BrowseSliceCtx {
 export type BrowseActions = Pick<
   AppState,
   | 'clickGrid'
-  | 'openCell'
-  | 'openRecord'
-  | 'closeInspector'
-  | 'scrollInspector'
-  | 'setInspectorViewport'
   | 'scrollStructure'
   | 'setStructureViewport'
   | 'setMainTab'
@@ -165,13 +159,14 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
   interface Nav {
     readonly epoch: number;
     readonly signal: AbortSignal;
+    readonly source: DataSource | null;
   }
   const beginNav = (): Nav => {
     navAbort?.abort();
     navAbort = new AbortController();
-    return { epoch: ++navEpoch, signal: navAbort.signal };
+    return { epoch: ++navEpoch, signal: navAbort.signal, source: source() };
   };
-  const stale = (nav: Nav): boolean => nav.epoch !== navEpoch;
+  const stale = (nav: Nav): boolean => nav.epoch !== navEpoch || nav.source !== source();
 
   const load = async (
     ref: ObjectRef,
@@ -214,6 +209,8 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     set({
       focus: 'grid',
       surface: 'browse',
+      inspector: null,
+      inspectorMaxScroll: null,
       gridCol: 0,
       sort: null,
       filter: null,
@@ -358,70 +355,6 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         gridCol: col != null ? col : s.gridCol,
       }));
     },
-
-    openCell: () => {
-      const { result, gridRow, gridCol } = get();
-      const column = result?.columns[gridCol];
-      if (!result || !column) return;
-      const value = result.rows[gridRow]?.[gridCol] ?? null;
-      set({
-        inspector: {
-          kind: 'cell',
-          column: column.name,
-          value,
-          ...(column.temporalKind ? { temporalKind: column.temporalKind } : {}),
-          offset: 0,
-          mode: 'view',
-        },
-        inspectorMaxScroll: null,
-      });
-    },
-
-    openRecord: () => {
-      const { result, gridRow, page, surface } = get();
-      const row = result?.rows[gridRow];
-      if (!result || !row) return;
-      set({
-        inspector: {
-          kind: 'record',
-          columns: result.columns,
-          row,
-          rowNumber: (surface === 'browse' ? page.offset : 0) + gridRow + 1,
-          offset: 0,
-        },
-        inspectorMaxScroll: null,
-      });
-    },
-
-    closeInspector: () => set({ inspector: null, inspectorMaxScroll: null }),
-
-    scrollInspector: (delta) =>
-      set((s) => {
-        if (!s.inspector) return s;
-        const next = Math.max(0, s.inspector.offset + delta);
-        const offset = s.inspectorMaxScroll === null
-          ? next
-          : Math.min(s.inspectorMaxScroll, next);
-        return offset === s.inspector.offset
-          ? s
-          : { inspector: { ...s.inspector, offset } };
-      }),
-
-    setInspectorViewport: (maxScroll) =>
-      set((s) => {
-        const boundedMax = Math.max(0, maxScroll);
-        if (!s.inspector) {
-          return s.inspectorMaxScroll === null ? s : { inspectorMaxScroll: null };
-        }
-        const offset = Math.min(s.inspector.offset, boundedMax);
-        if (s.inspectorMaxScroll === boundedMax && s.inspector.offset === offset) return s;
-        return offset === s.inspector.offset
-          ? { inspectorMaxScroll: boundedMax }
-          : {
-              inspectorMaxScroll: boundedMax,
-              inspector: { ...s.inspector, offset },
-            };
-      }),
 
     scrollStructure: (delta) =>
       set((s) => ({
@@ -613,6 +546,11 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
         inspector,
       } = get();
       const cell = inspector?.kind === 'cell' ? inspector : null;
+      if (inspector && !cell) return;
+      if ((cell?.mode === 'view' && (cell.readOnly || cell.truncated)) || result?.valueRefs?.[gridRow]?.[gridCol]) {
+        set({ notice: 'source-referenced values are read-only' });
+        return;
+      }
       const resultColumn = result?.columns[gridCol];
       const column = resultColumn?.name;
       if (!result || !column || !current) return;

@@ -15,6 +15,8 @@ export const Capability = {
   SchemaIntrospect: 'schema:introspect',
   /** Read a paginated window of an object's rows/documents (source-agnostic). */
   Browse: 'browse',
+  /** Resolve a referenced preview into its real content. */
+  ValueRead: 'value:read',
   /** Render a browse operation as readable source text (display only). */
   BrowsePreview: 'browse:preview',
   /** Render a catalog DDL operation (e.g. DROP) as a runnable, quoted statement. */

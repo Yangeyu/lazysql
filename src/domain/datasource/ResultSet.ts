@@ -6,6 +6,7 @@
  */
 
 import type { JsonKind } from './schema.ts';
+import type { ValueReference } from './value.ts';
 
 export type CellValue = string | number | boolean | null | bigint | Uint8Array;
 
@@ -37,6 +38,9 @@ export interface ResultSet {
   readonly shape: ResultShape;
   readonly columns: ColumnMeta[];
   readonly rows: Row[];
+  /** Aligned with rows/cells. A reference marks the displayed cell as a preview,
+   * not a complete value; opening it requires ValueReadable. */
+  readonly valueRefs?: ReadonlyArray<ReadonlyArray<ValueReference | null>>;
   /** Rows affected by a write; undefined for reads. */
   readonly affected?: number;
   /** True if the source returned more rows than requested (paged/cursored). */

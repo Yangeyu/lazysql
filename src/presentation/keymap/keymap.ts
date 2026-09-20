@@ -37,6 +37,7 @@ export type KeyContext =
   | 'referenceSearch'
   | 'connform'
   | 'record'
+  | 'valueLoad'
   | 'cell'
   | 'cellEdit'
   | 'cellChoice'
@@ -57,6 +58,10 @@ export interface KeyFlags {
   readonly filterReturnAvailable: boolean;
   /** A database-rejected statement is present, so `^F` can ask AI to repair. */
   readonly repairAvailable: boolean;
+  /** The inspected value can enter the local cell editor. */
+  readonly cellEditAvailable: boolean;
+  /** The inspected cell or record is complete and safe to copy in full. */
+  readonly inspectorCopyAvailable: boolean;
   /** The active text cell editor can bind database NULL explicitly. */
   readonly cellNullAvailable: boolean;
   /** The active text cell editor can bind an empty string explicitly. */
@@ -89,6 +94,11 @@ export const deriveKeyFlags = (s: KeyFlagInput): KeyFlags => ({
   errorAvailable: s.error !== null,
   filterReturnAvailable: s.surface === 'browse' && s.filterReturnPoint !== null,
   repairAvailable: s.nlAvailable && s.queryFailure !== null,
+  cellEditAvailable:
+    s.inspector?.kind === 'cell' && s.inspector.mode === 'view' && !s.inspector.readOnly,
+  inspectorCopyAvailable:
+    (s.inspector?.kind === 'cell' && s.inspector.mode === 'view' && !s.inspector.truncated) ||
+    (s.inspector?.kind === 'record' && !s.inspector.truncated),
   cellNullAvailable:
     s.inspector?.kind === 'cell' &&
     s.inspector.mode === 'edit' &&
@@ -115,15 +125,14 @@ export interface DispatchEnv {
 
 /** The minimal slice of UI state that selects the active key context. */
 export interface ContextInput {
-  /** The active inspector. A cell editor selects text/closed-set keys; a record
-   *  owns a separate read-only scrolling context. */
+  /** The active inspector owns input, including while a referenced value loads. */
   readonly inspector:
     | {
         readonly kind: 'cell';
         readonly mode: 'view' | 'edit';
         readonly editor?: { readonly kind: 'text' | 'choice' };
       }
-    | { readonly kind: 'record' }
+    | { readonly kind: 'record' | 'valueLoad' }
     | null;
   readonly mode: Mode;
   readonly focus: Focus;
@@ -151,6 +160,7 @@ export const deriveContext = (s: ContextInput): KeyContext => {
   if (s.referencePicker) return 'referencePicker';
   if (s.rowInsert?.picker) return 'enumPick';
   if (s.mode === 'rowInsert') return 'rowInsert';
+  if (s.inspector?.kind === 'valueLoad') return 'valueLoad';
   if (s.inspector?.kind === 'record') return 'record';
   if (s.inspector?.kind === 'cell' && s.inspector.mode === 'edit') {
     return s.inspector.editor?.kind === 'choice' ? 'cellChoice' : 'cellEdit';
@@ -293,15 +303,19 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '↑/↓ k/j', hint: 'row', desc: 'Move the row cursor', match: ['down', 'j'], run: (s) => s.gridDown() },
       { keys: '←/→ h/l', hint: 'col', desc: 'Move the column cursor · scroll wide tables', match: ['left', 'h'], run: (s) => s.gridLeft() },
       { keys: '←/→ h/l', hint: 'col', desc: 'Move the column cursor · scroll wide tables', match: ['right', 'l'], run: (s) => s.gridRight() },
-      { keys: '⏎', hint: 'inspect', desc: 'Inspect the full cell value', match: ['return'], primary: true, run: (s) => s.openCell() },
-      { keys: 'v', hint: 'record', desc: 'Inspect every value in the current row', match: ['v'], primary: true, run: (s) => s.openRecord() },
+      { keys: '⏎', hint: 'inspect', desc: 'Inspect the selected value', match: ['return'], primary: true, run: (s) => void s.openValue() },
+      { keys: 'v', hint: 'record', desc: 'Inspect every value in the current row', match: ['v'], primary: true, run: (s) => void s.openRecord() },
       {
         keys: 'y',
         hint: 'copy',
-        desc: 'Copy the focused cell\'s full value to the clipboard',
+        desc: 'Copy the full cell value to the clipboard; open referenced previews first',
         match: ['y'],
         primary: true,
         run: (s, env) => {
+          if (s.result?.valueRefs?.[s.gridRow]?.[s.gridCol]) {
+            void s.openValue();
+            return;
+          }
           const row = s.result?.rows[s.gridRow];
           const column = s.result?.columns[s.gridCol];
           if (row && column) {
@@ -460,14 +474,23 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       {
         keys: 'y',
         hint: 'copy row',
-        desc: 'Copy the frozen row as lossless JSON',
+        desc: 'Copy the full resolved record as JSON',
         match: ['y'],
+        enabled: (f) => f.inspectorCopyAvailable,
         run: (s, env) => {
           if (s.inspector?.kind !== 'record') return;
           env.copy(formatRecordJson(s.inspector.columns, s.inspector.row));
         },
       },
       { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close record', desc: 'Close the record inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },
+    ],
+  },
+  valueLoad: {
+    title: 'Read value',
+    bindings: [
+      { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value read status', match: ['down', 'j'], run: (s) => s.scrollInspector(1) },
+      { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value read status', match: ['up', 'k'], run: (s) => s.scrollInspector(-1) },
+      { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close inspector', desc: 'Close the inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },
     ],
   },
   cell: {
@@ -477,8 +500,18 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: 'j/k ↑/↓', hint: 'scroll', desc: 'Scroll the value', match: ['up', 'k'], run: (s) => s.scrollInspector(-1) },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last line', match: ['g'], run: (s) => s.scrollInspector(-Number.MAX_SAFE_INTEGER) },
       { keys: 'g/G', hint: 'top/end', desc: 'Jump to the first / last line', match: ['G'], run: (s) => s.scrollInspector(Number.MAX_SAFE_INTEGER) },
-      { keys: 'e', hint: 'edit', desc: 'Edit this cell in place', match: ['e'], run: (s) => s.beginEdit() },
-      { keys: 'y', hint: 'copy', desc: 'Copy the full value to the clipboard', match: ['y'], run: (s, env) => { if (s.inspector?.kind === 'cell') env.copy(formatCellValue(s.inspector.value).lines.join('\n')); } },
+      { keys: 'e', hint: 'edit', desc: 'Edit this cell in place', match: ['e'], enabled: (f) => f.cellEditAvailable, run: (s) => s.beginEdit() },
+      {
+        keys: 'y', hint: 'copy', desc: 'Copy the full value to the clipboard', match: ['y'],
+        enabled: (f) => f.inspectorCopyAvailable,
+        run: (s, env) => {
+          const inspector = s.inspector;
+          if (inspector?.kind !== 'cell' || inspector.mode !== 'view') return;
+          env.copy(inspector.readOnly && typeof inspector.value === 'string'
+            ? inspector.value
+            : formatCellValue(inspector.value).lines.join('\n'));
+        },
+      },
       { keys: 'q/esc/⏎', hint: 'close', footer: 'esc close cell', desc: 'Close the inspector', match: ['q', 'escape', 'return'], run: (s) => s.closeInspector() },
     ],
   },
@@ -768,6 +801,7 @@ export const dispatchKey = (s: AppState, key: KeyEvent, env: DispatchEnv): void 
     return;
   }
   const group = GROUPS[context];
+  if (context === 'valueLoad') key.preventDefault();
 
   for (const b of group.bindings) {
     if (b.run && usable(b, flags) && hits(b, key, ch)) {

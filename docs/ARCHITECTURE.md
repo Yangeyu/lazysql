@@ -27,7 +27,7 @@
 |--------|------|------|
 | 语言 | **TypeScript (strict)** | LLM/补全生态一等公民；团队熟悉度高 |
 | 运行时 | **Bun**（开发&分发）/ 兼容 Node 22 | `bun build --compile` 出单二进制；保持运行时无关 |
-| 数据源驱动 | `bun:sqlite` · **postgres.js（PG）** · `mysql2` · `mongodb` · **Bun 内置 `RedisClient`** | 每引擎一薄驱动，藏在适配器后；PG 用 postgres.js 而非 Bun.SQL——后者不暴露结果列类型元数据（缘由见 `PgDriver.ts` 头注） |
+| 数据源驱动 | `bun:sqlite` · **postgres.js（PG）** · `mysql2` · `mongodb` · **ioredis 5（RESP2）** | 每引擎一薄驱动，藏在适配器后；PG 用 postgres.js 而非 Bun.SQL——后者不暴露结果列类型元数据（缘由见 `PgDriver.ts` 头注） |
 | TUI | **OpenTUI (React)** | 原生 cell-diff 渲染器，任意终端零闪烁。初版为 Ink，其短板兑现后按 `adr/0003` 预设的撤退路径切换，影响止于 `presentation/` |
 | 状态 | **Zustand** + 特性 slice | 轻量、可测、与 React 渲染解耦（export / connForm / rowInsert 各自独立） |
 | LLM | **`SqlGenerator` 端口 + provider 适配器** | 端口即 provider 抽象；默认 **Qwen（百炼）**，可切 Claude / 任意 OpenAI 兼容 provider（见 `adr/0004`） |
@@ -134,6 +134,7 @@ UI 只问能力，不问类型 —— 这是「未来可演进」的根。
 interface ResultSet {
   columns: ColumnMeta[]        // 名称、声明类型、JSON / 时间语义
   rows: Row[]                  // 与 columns 按位置对齐的有序值数组
+  valueRefs?: (ValueReference | null)[][] // 对齐单元格；有引用则 rows 中的值仅为预览
   shape: 'tabular' | 'document' | 'keyvalue'   // 决定 UI 渲染策略
   affected?: number
   truncated: boolean           // 是否被分页/游标截断
@@ -142,7 +143,7 @@ interface ResultSet {
 
 - SQL → `tabular`，直接进数据网格。
 - Mongo 文档 → `document`，网格按投影列展平 + 可展开为树。
-- Redis → `keyvalue`，专用渲染。
+- Redis → `keyvalue`，键列表复用数据网格；真实值由 adapter 归一为文本 / JSON，复用普通检查器。
 
 adapter 在 `ResultSet` 诞生处把引擎类型归一为可移植列事实：`jsonKind` 区分声明 JSON 的写回/导出语义，
 `temporalKind = instant | localDateTime | date | time` 区分全局时间点与墙上时间。只有 `instant`（或值本身带明确
@@ -345,8 +346,14 @@ reference 只接受选择器的 bound value，user 才接收业务文本；无�
 `i` 只在 table 且具备 `Queryable + SchemaIntrospectable + RowEditable + EditPreviewable` 时出现；取消/失败
 保留草稿，成功后才刷新 browse。详见 ADR 0021。
 
-检查器状态由 `Inspector = CellInspect | RecordInspect` 判别联合统一表达，同一时间只有一个浮层拥有输入。
-网格按 `v` 将当前 `ResultSet.columns + rows[gridRow]` 按位置冻结为只读 `RecordInspect`；因此自由查询中的
+检查器状态由 `Inspector = CellInspect | RecordInspect | ValueLoadInspect` 判别联合统一表达，同一时间只有一个浮层拥有输入。
+`Enter → openValue` 与 `v → openRecord` 只决定选中一列还是整行，随后都经过 `inspect.openInspection`。
+已加载值直接使用；`ResultSet.valueRefs` 标记的预览经 `ReadValues → ValueReadable` 读取，再进入普通 Cell/Record 展示。
+`ValueReference.path` 只由适配器解释；`ValueContent` 只携带可展示值、是否不完整及限制说明，没有引擎类型、成员导航或分页状态。
+Redis adapter 将 String 保持为文本、Hash 转为 JSON 对象、List/Set 转为 JSON 数组、ZSet 转为 member/score 对象数组。
+其中原始字符串不被自动解析为 JSON、数字或布尔值，score 保留原始文本。集合最多展示 100 成员，全部内容最多 64 KiB；
+扫描未结束、成员或字节截断都明确标记不完整，Cell/Record 均禁止将其复制为完整值。引用值只读；取消、关闭和切换连接撤销旧读取的 UI 写入权。
+网格按 `v` 将解析后的列、行值与行号冻结为只读 `RecordInspect`；因此自由查询中的
 重名列不会被对象 key 合并，浮层打开后底层光标移动也不会让内容漂移。`RecordView` 只做值格式化、按显示宽度
 换行和纵向窗口化，不发起查询、不触及 datasource port；adapter 声明的 `instant` 在原值后附加本机时区投影，
 但复制/编辑仍消费原值。Record 上下文的小写 `y` 将冻结的 columns + row 交给 `domain/export/RowFormatter.ts`
@@ -422,7 +429,7 @@ src/
     clipboard/SystemClipboard.ts
   presentation/
     app/                       # App/Root 装配 · store.ts（组合根+连接生命周期）· layout
-      slices/                  # 特性切片：browse · editor · tree · export · connForm · rowInsert · referencePicker（互不导入）
+      slices/                  # 特性切片：browse · inspect · editor · tree · export · connForm · rowInsert · referencePicker（互不导入）
     keymap/                    # 键位注册表：描述+行为唯一真相（ADR 0007）
     components/                # Sidebar · DataGrid · QueryEditor · CellView · RecordView · HelpOverlay · …
     completion/                # 自研 tokenizer 补全引擎（纯函数）
@@ -495,10 +502,10 @@ src/
 - **Phase 5 · NL→SQL (LLM)** ✅：`SqlGenerator` 出站端口（**端口即 provider 抽象**）。`GenerateSql` 用例：生成或返回结构化表/输入请求；拿到 SQL 后才 `classify`(read/write/ddl)→`Result`，**绝不执行**。TUI `^G` 是自然语言查询与 INSERT 的主入口；schema context 携带 required/default/generated 与声明外键事实。缺少父记录时共用可搜索/分页选择器，精确键值回传后再生成；生成中 `esc` 经 `AbortSignal` 取消且保留既有 SQL；结果填入编辑器供审查，用户自行回车运行。
   - **多 provider（ADR-0004）** ✅：`createSqlGenerator` 工厂按 env 选 provider。默认 **Qwen（百炼）**——`OpenAiCompatibleSqlGenerator`（一个适配器服务一类 OpenAI 兼容 provider，forced function-calling 出 `{sql, explanation}`，原生 `fetch`，`DASHSCOPE_API_KEY` + `qwen3.7-plus`）；可切 **Claude**（官方 `@anthropic-ai/sdk` strict tool use，`ANTHROPIC_API_KEY` + `claude-opus-4-8`）。`LAZYSQL_LLM_PROVIDER` 显式指定、否则按密钥自动探测；`LAZYSQL_LLM_MODEL`/`LAZYSQL_LLM_BASE_URL` 覆盖。**新增 provider 只动 `adapters/llm/`**——四度兑现 OCP/DIP，且证明端口对两种异构 SDK/线格式都成立。
 - **Phase 6 · NoSQL** ✅：**MongoDB（文档）+ Redis（键值）适配器——能力模型的试金石（adr/0005）**。
-  两源均声明 `SchemaIntrospect`+`Browse`+`RowEdit`，刻意**省略 `Query`（非 SQL）与 `Transaction`（无回滚）**；
+  两源均声明 `SchemaIntrospect`+`Browse`+`RowEdit`，Redis 另通过 `ValueRead` 解析引用值，刻意**省略 `Query`（非 SQL）与 `Transaction`（无回滚）**；
   `RowEditable` 靠单文档/单键原子性在**无事务**下保持安全。Mongo 走官方 `mongodb` 驱动、`find().skip().limit()`
-  映射、`'document'` 形态（列取并集、`_id` 在前、ObjectId/Date/嵌套压平）；Redis 走 **Bun 内置 RedisClient**
-  （零依赖）、按 `:` 前缀分组为 keyspace、`'keyvalue'` 形态。**唯一的 `presentation/` 改动**：store 由
+  映射、`'document'` 形态（列取并集、`_id` 在前、ObjectId/Date/嵌套压平）；Redis 走 **ioredis 5（RESP2）**，
+  兼容无 `HELLO` 的旧版服务端、按 `:` 前缀分组为 keyspace、`'keyvalue'` 形态。**唯一的 `presentation/` 改动**：store 由
   `asQueryable` 派生 `queryable`，`:`/`^G` 对非 `Query` 源自动隐藏——按能力门控、零 `if (db===…)`。
   **领域/用例零改动**，改动全落 `adapters/`。两套契约测试（真实 Mongo/Redis，不可达则跳过）。
 - **Phase 7 · 进阶** 🚧：✅ SSH 隧道（`profile.ssh` → 系统 `ssh -L` 本地转发；`DataSourceFactory` 因此异步化。

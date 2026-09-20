@@ -55,8 +55,8 @@ const GUTTER_W = 2;
  * EVERY render — `stringWidth` walks each glyph, on each keystroke. Bounding the
  * preview to 2×MAX_COL keeps that work O(MAX_COL) regardless of value size while
  * still leaving enough to fill the widest cell even when every glyph is wide
- * (CJK). The row keeps the full value untouched — the cell inspector reads it on
- * ⏎ (store.openCell); only this shallow view is bounded.
+ * (CJK). The row keeps its value untouched; ⏎ (store.openValue) inspects that
+ * value or resolves its valueRefs entry when the row carries only a preview.
  */
 const PREVIEW_CHARS = MAX_COL * 2;
 

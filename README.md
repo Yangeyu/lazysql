@@ -249,6 +249,12 @@ Text and JSON fields use the multi-line editor: `Enter` inserts a newline, `^S` 
 
 For an adapter-declared instant (for example Postgres `timestamptz`, MySQL `TIMESTAMP`, or MongoDB `Date`), the view keeps the stored value first and appends the workstation-local projection in parentheses. Offset-free `timestamp` / `DATETIME`, `DATE`, and `TIME` values are never assigned a timezone. Editing and clipboard copy continue to use the stored value only.
 
+**Referenced values and Redis collections**
+
+`⏎` views one value and `v` views the whole record through the same content-reading path. Redis previews are resolved before either inspector opens: String stays text, Hash becomes a JSON object, List/Set a JSON array, and ZSet an array of `{ member, score }`. Stored strings and score text are preserved, without guessing nested JSON or numeric types. There is no separate Redis navigation mode; scrolling, copying and closing use the ordinary inspector keys.
+
+Referenced content is read-only. `y` on a grid preview opens the value first; inside a complete value or record it copies resolved content. Redis inspections show at most 100 collection members and 64 KiB of text. Any unfinished scan or clipped content is visibly marked `TRUNCATED` and cannot be copied as a complete value/record. Key-list exports still export list previews, not a full Redis dump.
+
 **Record inspector**
 
 | Key | Action |
@@ -258,7 +264,7 @@ For an adapter-declared instant (for example Postgres `timestamptz`, MySQL `TIME
 | `y` | Copy the frozen row as lossless JSON |
 | `q` / `esc` / `⏎` | Close |
 
-`v` captures the current loaded result row and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON, binary previews, and local-time annotations stay visibly distinct. Pressing lowercase `y` copies pretty JSON shaped as `{ "fields": [{ "name": "id", "value": 1 }] }`, so column order and duplicate names are preserved. Declared JSON stays nested, bigint and binary values use the same safe string representation as JSON export, and timestamps use stored values rather than local-time annotations. Uppercase `Y` remains unbound. The snapshot is read-only and works for both table browsing and arbitrary query results without re-querying the database.
+`v` captures the selected record, resolves any referenced previews, and shows every column in result order. Duplicate names from joins remain separate by ordinal; NULL, empty strings, JSON, binary previews, and local-time annotations stay visibly distinct. Pressing lowercase `y` copies pretty JSON shaped as `{ "fields": [{ "name": "id", "value": 1 }] }`, so column order and duplicate names are preserved. Declared JSON stays nested, bigint and binary values use the same safe string representation as JSON export, and timestamps use stored values rather than local-time annotations. Uppercase `Y` remains unbound. The view is read-only and works for both table browsing and arbitrary query results. Already-loaded values require no additional database reads.
 
 **New / edit connection form**
 
@@ -274,6 +280,8 @@ For an adapter-declared instant (for example Postgres `timestamptz`, MySQL `TIME
 Port/DB fields accept digits only; required fields are validated on save (the error names the field). Everything is also clickable. Terminal paste works in every field (including `Cmd+V` on macOS); the Password value stays masked until `^R` reveals it. Editing a connection loads its saved password; if none is stored, the field stays blank.
 
 Paste a connection URL (`postgres://`, `mysql://`, `mongodb://`, `redis://`) into the **URL** row and press `⏎` to fill the whole form — driver, host, port, user, password and database are split out automatically; a name you typed is kept. `mongodb+srv` and `rediss` URLs are not supported by the form (use the `url` option in `connections.yml`).
+
+Redis connections use RESP2, including password-only authentication on older servers without `HELLO`. The DB index is zero-based; its upper limit comes from the server, not a fixed 0–15 range.
 
 For a database behind a bastion, fill the **SSH** row with `user@host[:port]` (or a `~/.ssh/config` alias) and optionally an **SSH key** path — see [SSH tunnel](#ssh-tunnel) below.
 

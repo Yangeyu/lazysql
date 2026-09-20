@@ -9,6 +9,7 @@
  */
 
 import type { CapabilitySet } from './capabilities.ts';
+import type { ValueReference, ValueContent } from './value.ts';
 import type { ResultSet, ColumnMeta, Row } from './ResultSet.ts';
 import type {
   SchemaSnapshot,
@@ -34,6 +35,11 @@ export interface DataSource {
 }
 
 // ── Segregated capability interfaces ──────────────────────────────────────
+
+/** Adapt a referenced value into content the ordinary inspectors can display. */
+export interface ValueReadable {
+  readValue(reference: ValueReference, signal?: AbortSignal): Promise<ValueContent>;
+}
 
 /** Execute a raw query/command and return a unified ResultSet. */
 export interface Queryable {
@@ -215,6 +221,11 @@ export interface Transactional {
 //  adding it touches no existing code.)
 
 // ── Type guards: narrow a DataSource to a capability ──────────────────────
+
+export const asValueReadable = (s: DataSource): (DataSource & ValueReadable) | null =>
+  typeof (s as Partial<ValueReadable>).readValue === 'function'
+    ? (s as DataSource & ValueReadable)
+    : null;
 
 export const asQueryable = (s: DataSource): (DataSource & Queryable) | null =>
   typeof (s as Partial<Queryable>).execute === 'function'

@@ -18,6 +18,8 @@ const keyFlags = (over: Partial<KeyFlags> = {}): KeyFlags => ({
   errorAvailable: false,
   filterReturnAvailable: false,
   repairAvailable: false,
+  cellEditAvailable: true,
+  inspectorCopyAvailable: true,
   cellNullAvailable: false,
   cellEmptyAvailable: false,
   referenceClearAvailable: false,
@@ -542,7 +544,7 @@ test('dispatchKey: y in an empty grid has nothing to copy', () => {
 });
 
 test('dispatchKey: v opens the current record from the grid', () => {
-  const openRecord = mock(() => {});
+  const openRecord = mock(async () => {});
   const s = stub({ openRecord });
 
   dispatchKey(s, key({ name: 'v', sequence: 'v' }), env());
@@ -857,6 +859,32 @@ test('dispatchKey: g/G jump the tree to its first / last row', () => {
   dispatchKey(s, key({ name: 'G', sequence: 'G' }), env());
   expect(treeTop).toHaveBeenCalledTimes(1);
   expect(treeBottom).toHaveBeenCalledTimes(1);
+});
+
+test('referenced previews open before copying; read-only truncated content cannot be edited or copied', () => {
+  const openValue = mock(async () => {});
+  const effects = env();
+  const source = stub({ openValue, gridRow: 0, gridCol: 0, result: {
+    shape: 'keyvalue', columns: [{ name: 'value' }], rows: [['(hash: 1)']],
+    valueRefs: [[{ title: 'records', path: ['records'] }]], truncated: false,
+  } });
+  dispatchKey(source, key({ name: 'y', sequence: 'y' }), effects);
+  expect(openValue).toHaveBeenCalledTimes(1);
+  expect(effects.copy).not.toHaveBeenCalled();
+
+  const beginEdit = mock(() => {});
+  const detail = stub({ beginEdit, inspector: {
+    kind: 'cell', mode: 'view', column: 'records', value: 'partial',
+    readOnly: true, truncated: true, offset: 0,
+  } });
+  dispatchKey(detail, key({ name: 'e', sequence: 'e' }), effects);
+  dispatchKey(detail, key({ name: 'y', sequence: 'y' }), effects);
+  dispatchKey(stub({ inspector: {
+    kind: 'record', columns: [{ name: 'value' }], row: ['partial'],
+    rowNumber: 1, offset: 0, truncated: true,
+  } }), key({ name: 'y', sequence: 'y' }), effects);
+  expect(beginEdit).not.toHaveBeenCalled();
+  expect(effects.copy).not.toHaveBeenCalled();
 });
 
 test('dispatchKey: F12 toggles the debug console from a nav pane, not while typing', () => {

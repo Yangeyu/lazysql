@@ -419,11 +419,28 @@ export const App = ({ clipboard }: AppProps) => {
       onScroll={(delta) => store.getState().scrollHelp(delta)}
       onViewport={(max) => store.getState().setHelpViewport(max)}
     />
+  ) : inspector?.kind === 'valueLoad' ? (
+    <CellView
+      key="value-load"
+      column={inspector.title}
+      value={inspector.state === 'loading' ? 'Loading…' : `Unable to read value: ${inspector.message ?? 'Read failed'}`}
+      offset={inspector.offset}
+      mode="view"
+      readOnly
+      hints={footerHints(context, flags)}
+      termRows={terminalRows}
+      termCols={terminalCols}
+      onScroll={(delta) => store.getState().scrollInspector(delta)}
+      onViewport={(max) => store.getState().setInspectorViewport(max)}
+      onEditSubmit={(draft) => store.getState().submitEdit(draft)}
+    />
   ) : inspector?.kind === 'record' ? (
     <RecordView
       columns={inspector.columns}
       row={inspector.row}
       rowNumber={inspector.rowNumber}
+      truncated={inspector.truncated}
+      notice={inspector.notice}
       offset={inspector.offset}
       hints={footerHints(context, flags)}
       termRows={terminalRows}
@@ -460,12 +477,15 @@ export const App = ({ clipboard }: AppProps) => {
       onViewport={(max) => store.getState().setInspectorViewport(max)}
       onEditSubmit={(draft) => store.getState().submitEdit(draft)}
     />
-  ) : inspector?.kind === 'cell' ? (
+  ) : inspector?.kind === 'cell' && inspector.mode === 'view' ? (
     <CellView
       key="cell-view"
       column={inspector.column}
       value={inspector.value}
       temporalKind={inspector.temporalKind}
+      readOnly={inspector.readOnly}
+      truncated={inspector.truncated}
+      notice={inspector.notice}
       offset={inspector.offset}
       mode="view"
       hints={footerHints(context, flags)}

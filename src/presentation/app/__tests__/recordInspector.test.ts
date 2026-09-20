@@ -75,7 +75,7 @@ test('query records number rows inside the result instead of reusing a browse pa
   expect(opened?.kind === 'record' ? opened.rowNumber : null).toBe(2);
 });
 
-test('openCell freezes the selected column temporal semantics', () => {
+test('openValue freezes the selected column temporal semantics', () => {
   const store = createAppStore({ connectionService: service });
   store.setState({
     gridRow: 0,
@@ -88,7 +88,7 @@ test('openCell freezes the selected column temporal semantics', () => {
     },
   });
 
-  store.getState().openCell();
+  store.getState().openValue();
   expect(store.getState().inspector).toMatchObject({
     kind: 'cell',
     column: 'created_at',

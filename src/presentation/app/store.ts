@@ -37,6 +37,7 @@ import type {
 import type { ConnectionService } from '../../application/ports/ConnectionService.ts';
 import { createConnFormSlice } from './slices/connForm.ts';
 import { createBrowseSlice, PAGE_SIZE } from './slices/browse.ts';
+import { createInspectSlice } from './slices/inspect.ts';
 import { createEditorSlice } from './slices/editor.ts';
 import { createTreeSlice } from './slices/tree.ts';
 import type {
@@ -263,6 +264,9 @@ export type CellInspect =
   | {
       readonly kind: 'cell';
       readonly mode: 'view';
+      readonly readOnly?: boolean;
+      readonly truncated?: boolean;
+      readonly notice?: string;
       readonly column: string;
       readonly value: CellValue;
       readonly temporalKind?: TemporalKind;
@@ -286,21 +290,31 @@ export type CellInspect =
       readonly rowKey: RowKey;
     };
 
-/** A read-only snapshot of one loaded result row. It captures positional
+/** A read-only record with source references resolved. It captures positional
  * columns and values together, so duplicate query column names remain distinct
  * and later grid movement cannot silently change the open record. */
 export interface RecordInspect {
   readonly kind: 'record';
   readonly columns: readonly ColumnMeta[];
   readonly row: Row;
+  readonly truncated?: boolean;
+  readonly notice?: string;
   /** One-based position in the browsed table window or query result. */
   readonly rowNumber: number;
   /** First visible display line of the vertically-expanded record. */
   readonly offset: number;
 }
 
+export interface ValueLoadInspect {
+  readonly kind: 'valueLoad';
+  readonly title: string;
+  readonly state: 'loading' | 'error';
+  readonly message?: string;
+  readonly offset: number;
+}
+
 /** Exactly one inspector can own input at a time. */
-export type Inspector = CellInspect | RecordInspect;
+export type Inspector = CellInspect | RecordInspect | ValueLoadInspect;
 
 /** Search state for the global action palette. The available actions themselves
  * stay derived from keymap + current capabilities, never duplicated in store. */
@@ -428,7 +442,7 @@ export interface AppState {
   dialogMaxScroll: number;
   /** F1 action search, or null when the workbench owns input normally. */
   actionPalette: ActionPaletteState | null;
-  /** The active cell/record inspector overlay, or null when closed. */
+  /** The active cell/record view or its read status, or null when closed. */
   inspector: Inspector | null;
   /** Largest useful inspector offset, reported by the active view so keyboard
    *  and wheel scrolling cannot accumulate beyond the rendered content. Null
@@ -488,10 +502,10 @@ export interface AppState {
   clickTree: (row: number | null) => void;
   /** Select a grid data row from a click (null row → just focus the pane). */
   clickGrid: (row: number | null, col?: number) => void;
-  /** Open the full-value inspector for the cell under the grid cursor. */
-  openCell: () => void;
-  /** Open a read-only snapshot of every value in the row under the cursor. */
-  openRecord: () => void;
+  /** Open the selected value, resolving previews through their owning source. */
+  openValue: () => Promise<void>;
+  /** Resolve and view every value in the row under the cursor. */
+  openRecord: () => Promise<void>;
   closeInspector: () => void;
   /** Scroll the open inspector by `delta` lines, clamped to its content. */
   scrollInspector: (delta: number) => void;
@@ -1073,6 +1087,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       // browseSlice.ts; the SQL editor + NL→SQL in editorSlice.ts.
       ...tree,
       ...browse.actions,
+      ...createInspectSlice({ set, get, source: () => active }),
       ...editor.actions,
       ...rowInsert,
       ...referencePicker,

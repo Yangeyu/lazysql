@@ -10,7 +10,7 @@
  */
 
 import { test, expect, beforeAll, afterAll } from 'bun:test';
-import { RedisClient } from 'bun';
+import { Redis } from 'ioredis';
 import { createDataSource } from '../../registry.ts';
 import type { ConnectionProfile } from '../../../../domain/connection/ConnectionProfile.ts';
 import type { DataSource } from '../../../../domain/datasource/DataSource.ts';
@@ -41,18 +41,11 @@ const profile: ConnectionProfile = {
 const userKs: ObjectRef = { name: 'user', kind: 'keyspace' };
 
 const probe = async (): Promise<boolean> => {
+  const source = unwrap(await createDataSource(profile));
   try {
-    const c = new RedisClient(REDIS_URL, {
-      connectionTimeout: 1500,
-      autoReconnect: false,
-      enableOfflineQueue: false,
-    });
-    await c.connect();
-    await c.send('PING', []);
-    c.close();
-    return true;
-  } catch {
-    return false;
+    return (await source.connect()).ok;
+  } finally {
+    await source.disconnect();
   }
 };
 
@@ -67,15 +60,18 @@ let source: DataSource;
 beforeAll(async () => {
   if (!available) return;
   // Seed an isolated dataset (FLUSHDB scopes to the selected db only).
-  const seed = new RedisClient(REDIS_URL);
-  await seed.connect();
-  await seed.send('FLUSHDB', []);
-  await seed.set('user:1', 'alice');
-  await seed.set('user:2', 'bob');
-  await seed.set('session:abc', 'token-xyz');
-  await seed.set('plainkey', 'hello');
-  await seed.send('HSET', ['user:profile', 'name', 'carol', 'age', '30']);
-  seed.close();
+  const seed = new Redis(REDIS_URL, { lazyConnect: true, retryStrategy: null });
+  try {
+    await seed.connect();
+    await seed.flushdb();
+    await seed.set('user:1', 'alice');
+    await seed.set('user:2', 'bob');
+    await seed.set('session:abc', 'token-xyz');
+    await seed.set('plainkey', 'hello');
+    await seed.hmset('user:profile', 'name', 'carol', 'age', '30');
+  } finally {
+    seed.disconnect();
+  }
 
   source = unwrap(await createDataSource(profile));
   unwrap(await source.connect());

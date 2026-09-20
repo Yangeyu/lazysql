@@ -60,6 +60,7 @@
     "@anthropic-ai/sdk": "^0.106.0",
     "@opentui/core": "^0.4.3",
     "@opentui/react": "^0.4.3",
+    "ioredis": "^5.11.1",
     "mongodb": "^7.3.0",
     "mysql2": "^3.22.5",
     "postgres": "^3.4.9",

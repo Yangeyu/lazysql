@@ -1,8 +1,8 @@
 /**
- * RecordView presents one loaded result row as an ordered vertical record.
- * It is read-only and renders from a captured positional ResultSet snapshot:
- * duplicate column names stay distinct by ordinal, long values wrap, and no
- * database read occurs while the inspector is open.
+ * RecordView presents one resolved row as an ordered, read-only record.
+ * Duplicate column names stay distinct by ordinal, long values wrap, and
+ * incomplete source content is visibly marked before it can be mistaken for
+ * a complete record. Reads belong to the store, not this view.
  */
 
 import React, { useEffect, useMemo } from 'react';
@@ -13,12 +13,14 @@ import { formatCellValue } from './cellFormat.ts';
 import { Overlay } from './Overlay.tsx';
 import { withLocalTimeAnnotation } from './localTime.ts';
 import { scrollWindow } from './scrollWindow.ts';
-import { wrapByWidth } from './wrapText.ts';
+import { truncateByWidth, wrapByWidth } from './wrapText.ts';
 
 interface Props {
   readonly columns: readonly ColumnMeta[];
   readonly row: Row;
   readonly rowNumber: number;
+  readonly truncated?: boolean;
+  readonly notice?: string;
   readonly offset: number;
   readonly hints: string;
   readonly termRows: number;
@@ -65,6 +67,8 @@ const RecordViewImpl = ({
   columns,
   row,
   rowNumber,
+  truncated,
+  notice,
   offset,
   hints,
   termRows,
@@ -79,10 +83,15 @@ const RecordViewImpl = ({
     () => displayLines(columns, row, innerWidth),
     [columns, row, innerWidth],
   );
+  const warning = [
+    truncated ? 'TRUNCATED · full copy disabled' : '',
+    notice,
+  ].filter(Boolean).join(' · ');
+  const warningLines = warning ? [truncateByWidth(warning, innerWidth)] : [];
   const availableHeight = Math.max(1, termRows - 2);
   const minimumHeight = Math.min(8, availableHeight);
-  const height = Math.min(availableHeight, Math.max(minimumHeight, lines.length + 4));
-  const bodyRows = Math.max(0, height - 4);
+  const height = Math.min(availableHeight, Math.max(minimumHeight, lines.length + warningLines.length + 4));
+  const bodyRows = Math.max(0, height - 4 - warningLines.length);
   const { top, maxScroll, visible } = scrollWindow(lines, offset, bodyRows);
   useEffect(() => onViewport(maxScroll), [onViewport, maxScroll]);
   const window = [...visible];
@@ -108,6 +117,9 @@ const RecordViewImpl = ({
         <b fg={theme.cyan}>{` row ${rowNumber}`}</b>
         <span fg={theme.border}>{` · ${columns.length} columns`}</span>
       </text>
+      {warningLines.map((line, index) => (
+        <text key={`warning-${index}`} fg={theme.yellow} wrapMode="none">{line}</text>
+      ))}
       {window.map((line, index) => (
         <text
           key={`${top + index}-${line.kind}`}

@@ -20,6 +20,8 @@ const flags: KeyFlags = {
   errorAvailable: false,
   filterReturnAvailable: false,
   repairAvailable: false,
+  cellEditAvailable: true,
+  inspectorCopyAvailable: true,
   cellNullAvailable: false,
   cellEmptyAvailable: false,
   referenceClearAvailable: false,

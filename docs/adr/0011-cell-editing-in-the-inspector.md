@@ -62,8 +62,16 @@ view 面会美化 JSON;edit 面**按原始值编辑**(`cellEditText`,不美化)�
 
 ## 补记（2026-08-26）：统一检查器状态与只读记录视图
 
-网格新增 `v` 打开的只读 record inspector：它冻结当前已加载 `ResultSet` 的列、行值与显示行号，按位置纵向展示全部字段，不重新访问数据库。按位置保存是查询结果的必要契约——JOIN 可以产生重名列，转成以列名为 key 的对象会丢数据。长值沿用 cell inspector 的格式化、显示宽度换行和滚动窗口；空字符串、NULL、JSON 与二进制预览保持可区分。
+网格的 `v` 打开只读 record inspector：它冻结选中记录的列、解析后的行值与显示行号，按位置纵向展示全部字段。已加载值直接使用，预览引用先经统一读取流程解析。按位置保存是查询结果的必要契约——JOIN 可以产生重名列，转成以列名为 key 的对象会丢数据。长值沿用 cell inspector 的格式化、显示宽度换行和滚动窗口；空字符串、NULL、JSON 与二进制预览保持可区分。
 
 时间显示也复用同一条格式化路径：adapter 通过 `ColumnMeta.temporalKind` 声明语义，Record/Cell view 只为 `instant`（或文本自带明确 offset 的 datetime）在原值后附加本机时区结果。无时区 datetime、date、time 原样显示；编辑草稿、`y` 复制、grid 与导出都继续读取原始 `CellValue`，本地时间从不进入写回数据。
 
-为避免 `cellView + rowView` 两份可同时为真的状态，顶层改为 `Inspector = CellInspect | RecordInspect`，由 `kind:'cell' | 'record'` 唯一判别；原 cell 的 `view → edit → confirm` 栈仍完整收在 `cell` 分支内，写回路径与端口未变。record 分支只有快照与滚动位置，保持只读；连续换行浏览、整行复制和编辑入口不进入本次范围。
+检查器由一个 `Inspector` 判别联合表达，避免多个浮层同时拥有输入；原 cell 的 `view → edit → confirm` 栈仍完整收在 `cell` 分支内。record 保持只读，复制的是解析后的记录，不将预览当作真实值。
+
+## 引用值的统一读取
+
+`ResultSet.valueRefs` 与单元格按位置对齐，标记需要按需读取的预览。`openValue` 与 `openRecord` 只决定选择一个值还是整行，共用 `openInspection → ReadValues → ValueReadable`，随后分别进入现有 Cell/Record 布局。`ValueLoadInspect` 只承载这条公共链路的加载与错误状态。普通值不产生额外读取。
+
+数据源差异在 adapter 内适配：Redis String 返回文本，集合返回保留原始字符串的 JSON 表示；`ValueContent` 只包含可展示内容、截断标记与限制说明。不向上层泄露集合类型、扫描游标或成员引用，不为 Redis 引入额外导航栈或改变 `Enter` / `v` 语义。
+
+引用内容当前只读。Redis 内容最多展示 100 成员、64 KiB；未完成扫描和截断在单值及整行视图都明确标记，禁止复制为完整内容。Redis value 更新还在服务端原子检查键类型，只允许现存 String，防止集合被 `SET` 替换。SQL 等已加载单元格的编辑入口与确认流程不变。

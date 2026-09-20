@@ -28,7 +28,7 @@ git 可证：两个适配器的改动**全部落在 `adapters/datasource/{mongo,
 
 ### 2. 能力分段（ISP）是真的，不是摆设
 
-两种源都**只声明三项能力**：`SchemaIntrospect` + `Browse` + `RowEdit`，并**刻意省略**：
+两种源共同声明 `SchemaIntrospect` + `Browse` + `RowEdit`；Redis 另声明 `ValueRead`，将摘要按需解析为统一可展示内容。两源均**刻意省略**：
 
 - **`Query`（SQL）**：Redis 说命令、Mongo 说 BSON 查询，都不是 SQL。它们不实现 `execute`，
   `asQueryable()` 返回 `null`。
@@ -54,8 +54,9 @@ SQL 适配器用事务保证「affected===1 才提交」，KV/文档适配器用
    `CellValue` 标量联合（ObjectId→hex、Date→ISO、嵌套→JSON、集合类→`(type: N)` 摘要）。时间列另由
    `ColumnMeta.temporalKind` 携带 `instant | localDateTime | date | time` 语义；SQL driver 保留无时区 date/time
    的 wire text，只有全局时间点可在检查器中附加本机时区投影。层次正确，但代价是网格里嵌套数据呈现为
-   JSON/摘要，单元格编辑器不支持改嵌套字段（只读式呈现）。
-3. **Bun/bson 兼容**：`mongodb` 依赖的 `bson` 在加载期调用 Bun 未实现的 `v8` API，需一个 preload
+   JSON/摘要。Redis 预览另携带 `ValueReference`，由 `ValueReadable` 按需读取并在 adapter 内转换为文本或 JSON。单值与整行查看共用解析流程，不向上层暴露集合导航；引用内容只读，不把摘要交给编辑器。
+3. **Redis 协议兼容**：统一使用 ioredis 5 的 RESP2 连接，不依赖 `HELLO`，兼容旧版 Redis 和云代理；不维护双驱动或协议回退分支。5.x 支持 Redis 2.6.12 起的版本，6.x 的支持范围从 6.2 起，因此依赖限制在 5.x。
+4. **Bun/bson 兼容**：`mongodb` 依赖的 `bson` 在加载期调用 Bun 未实现的 `v8` API，需一个 preload
    shim（`scripts/bun-v8-shim.ts`，经 `bunfig.toml`）。与抽象无关，但属于真实工程成本。
 
 ## 结论

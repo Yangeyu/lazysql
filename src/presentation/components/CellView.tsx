@@ -2,8 +2,8 @@
  * CellView — the full-cell inspector, which both READS and EDITS a cell in the
  * same floating panel (ADR 0011). It floats a centered panel OVER the grid:
  *
- *   • view mode: the cell's complete value, structurally formatted (pretty JSON),
- *     scrollable when the value is taller than the panel.
+ *   • view mode: the cell's value, structurally formatted (pretty JSON), with
+ *     explicit read-only/truncation labels and scrolling for tall content.
  *   • edit mode: a focused <textarea> seeded with the store-computed text or an
  *     explicit NULL state. Canonical JSON alone is pretty-printed; Enter remains
  *     a newline, so multi-line values stay editable.
@@ -30,7 +30,7 @@ import type {
 } from '../../domain/datasource/ResultSet.ts';
 import type { CellTextDraft } from '../app/store.ts';
 import { formatCellValue } from './cellFormat.ts';
-import { wrapByWidth } from './wrapText.ts';
+import { truncateByWidth, wrapByWidth } from './wrapText.ts';
 import { theme, INPUT_CURSOR } from '../theme/theme.ts';
 import { Overlay } from './Overlay.tsx';
 import { withLocalTimeAnnotation } from './localTime.ts';
@@ -47,6 +47,9 @@ interface CommonProps {
   value: CellValue;
   /** Adapter-declared time meaning; only an instant gains a local annotation. */
   temporalKind?: TemporalKind;
+  readOnly?: boolean;
+  truncated?: boolean;
+  notice?: string;
   offset: number;
   /** Keymap-generated shortcuts for the active cell context. */
   hints: string;
@@ -81,6 +84,9 @@ const CellViewImpl = ({
   column,
   value,
   temporalKind,
+  readOnly,
+  truncated,
+  notice,
   offset,
   mode,
   seed,
@@ -137,11 +143,16 @@ const CellViewImpl = ({
         }
       : formatted;
   }, [mode, temporalKind, value]);
+  const truncationLabel = [
+    truncated ? 'TRUNCATED · full copy disabled' : '',
+    notice,
+  ].filter(Boolean).join(' · ');
   const availableWidth = Math.max(1, termCols - 2);
   const naturalWidth = Math.max(
     20,
     stringWidth(column) + stringWidth(type) + 14,
     stringWidth(hints) + 4,
+    stringWidth(truncationLabel) + 4,
     ...lines.map((line) => stringWidth(line) + 4),
   );
   const width = Math.min(100, availableWidth, naturalWidth);
@@ -150,15 +161,16 @@ const CellViewImpl = ({
     () => lines.flatMap((ln) => wrapByWidth(ln, innerW)),
     [lines, innerW],
   );
+  const warningLines = truncationLabel ? [truncateByWidth(truncationLabel, innerW)] : [];
   const availableHeight = Math.max(1, termRows - 2);
   const minimumHeight = Math.min(8, availableHeight);
-  const viewHeight = Math.min(availableHeight, Math.max(minimumHeight, display.length + 4));
+  const viewHeight = Math.min(availableHeight, Math.max(minimumHeight, display.length + warningLines.length + 4));
   const editHeight = Math.min(
     availableHeight,
     Math.max(minimumHeight, Math.floor(termRows * 0.7)),
   );
   const height = mode === 'edit' ? editHeight : viewHeight;
-  const bodyRows = Math.max(0, height - 4); // title + footer inside the border
+  const bodyRows = Math.max(0, height - 4 - (mode === 'view' ? warningLines.length : 0));
   const viewWindow = scrollWindow(display, offset, bodyRows);
   useEffect(() => {
     if (mode === 'view') onViewport(viewWindow.maxScroll);
@@ -240,11 +252,15 @@ const CellViewImpl = ({
         <span fg={theme.border}>
           {'  '}
           {type}
+          {readOnly ? ' · read-only' : ''}
           {display.length > bodyRows
             ? `  ·  ${top + 1}-${Math.min(top + bodyRows, display.length)}/${display.length}`
             : ''}
         </span>,
       )}
+      {warningLines.map((line, index) => (
+        <text key={`warning-${index}`} fg={theme.yellow} wrapMode="none">{line}</text>
+      ))}
       {window.map((ln, i) => (
         <text key={top + i} wrapMode="none" selectable>
           {ln === '' ? ' ' : ln}

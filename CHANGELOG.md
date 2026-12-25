@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.39](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.39) - 2026-12-25
+
+### Bug Fixes
+
+- **repo:** Restore macOS arm64 release builds on macos-15 ([4cc665f](https://github.com/Yangeyu/lazysql/commit/4cc665fe60e3347f023a552d8ae7066f39a2d8b7))
+
 ## [0.1.38](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.38) - 2026-12-25
 
 ### Features

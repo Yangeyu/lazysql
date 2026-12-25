@@ -9,7 +9,7 @@
 export const Capability = {
   /** Execute a raw query/command and get back a unified ResultSet. */
   Query: 'query',
-  /** Supply SQL completion vocabulary without exposing a concrete dialect. */
+  /** Supply SQL keywords and quoted object names for the editor. */
   SqlVocabulary: 'sql:vocabulary',
   /** Enumerate namespaces, tables/collections, columns, indexes, constraints. */
   SchemaIntrospect: 'schema:introspect',

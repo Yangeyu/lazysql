@@ -38,8 +38,10 @@ SQL 执行进入独立的 `mode:'querying'`，`queryActivity` 只保存运行种
 
 ### 3. 补全词汇是可选能力，候选是带类型的值
 
-SQL source 实现纯能力 `SqlVocabulary`，由对应 `Dialect.completionKeywords` 提供额外词汇。presentation 只经
-`asSqlVocabulary` 获取，不导入具体方言。补全候选使用
+SQL source 实现纯能力 `SqlVocabulary`，由对应 `Dialect.completionKeywords` 提供额外词汇，`Dialect.qualify`
+负责按方言引用对象名。presentation 只经 `asSqlVocabulary` 获取，不导入具体方言。对于以 `WHERE` 开头的草稿，
+编辑器用当前表或视图的结果列做补全，提交时才补齐 `SELECT * FROM …`。完整语句沿用普通查询生命周期，
+连续输入条件时保留表引用，查询结果始终只读。补全候选使用
 `{ value, kind: 'keyword' | 'schema' | 'table' | 'column' }`。Tab/Shift+Tab 只选择，Enter 接受当前候选，
 没有候选时 Enter 才执行 SQL；鼠标点击直接接受。提交判断收敛在 `submitEditor`，键盘与 F1 共用同一 action；
 插入只替换光标前的部分标识符，光标后的 SQL 保持不动。

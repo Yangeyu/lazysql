@@ -213,12 +213,14 @@ const EMPTY: SchemaCatalog = {
  * qualifier / partial word / preceding-keyword context come from the text BEFORE
  * the caret, but relation references (FROM/JOIN, for column scoping and alias
  * resolution) are scanned across the WHOLE statement — so `SELECT u.<col> FROM t u`
- * resolves `u` even though its FROM clause sits after the cursor.
+ * resolves `u` even though its FROM clause sits after the cursor. For a WHERE
+ * fragment, pass the implicit relation's columns instead of scanning all tables.
  */
 export const complete = (
   text: string,
   catalog: SchemaCatalog | null,
   caret: number = text.length,
+  implicitColumns?: readonly { readonly name: string }[],
 ): Completion => {
   const cat = catalog ?? EMPTY;
   const head = text.slice(0, caret);
@@ -273,9 +275,13 @@ export const complete = (
     ];
   } else if (last && (COLUMN_CTX.has(last) || last === ',' || last === '(')) {
     const rels = fromRelations(text, cat.columnsByTable);
-    const scope = rels.length > 0 ? rels.map((r) => r.key) : cat.tables;
+    const scope = rels.length > 0 || implicitColumns ? rels.map((r) => r.key) : cat.tables;
+    const columns = [
+      ...(implicitColumns?.map((column) => column.name) ?? []),
+      ...scope.flatMap((k) => columnNames(cat, k)),
+    ];
     groups = [
-      { kind: 'column', values: scope.flatMap((k) => columnNames(cat, k)) },
+      { kind: 'column', values: columns },
       keywordGroup,
     ];
   } else if (tokens.length === 0) {

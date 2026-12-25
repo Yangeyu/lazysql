@@ -34,6 +34,7 @@ const svc: ConnectionService = {
 beforeAll(() => {
   const db = new Database(DB, { create: true });
   db.exec('CREATE TABLE widgets (id INTEGER, name TEXT);');
+  db.exec('CREATE VIEW labels AS SELECT name AS nickname FROM widgets;');
   db.exec("INSERT INTO widgets VALUES (1,'alpha'),(2,'beta');");
   db.close();
 });
@@ -41,6 +42,60 @@ afterAll(() => rmSync(DB, { force: true }));
 
 const mount = () => renderTest(<Root connectionService={svc} initial={profile} />, { width: 120, height: 30 });
 const status = (f: string) => f.trimEnd().split('\n').at(-1) ?? '';
+
+test('WHERE queries the open table repeatedly and recalls the full SQL', async () => {
+  const h = await mount();
+  try {
+    await h.until((f) => f.includes('widgets'));
+    h.enter();
+    await h.until((f) => f.includes('alpha'));
+    h.press(':');
+    await h.until((f) => f.includes('⏎ accept/run'));
+    await h.type('where id = 2');
+    h.enter();
+    await h.until((f) => f.includes('SELECT * FROM "widgets" where id = 2'));
+    expect(h.frame()).toContain('beta');
+    expect(h.frame()).not.toContain('alpha');
+
+    h.press(':');
+    await h.until((f) => f.includes('⏎ accept/run'));
+    await h.type('WHERE n');
+    await h.flush();
+    expect(h.frame()).not.toContain('nickname');
+    h.enter();
+    await h.until((f) => f.includes('WHERE name'));
+    await h.type(" = 'alpha'");
+    h.enter();
+    const sql = `SELECT * FROM "widgets" WHERE name = 'alpha'`;
+    await h.until((f) => f.includes(sql));
+    expect(h.frame()).not.toContain('beta');
+
+    h.press('a');
+    await h.until((f) => f.includes('beta'));
+    h.press(':');
+    await h.until((f) => f.includes('⏎ accept/run'));
+    h.ctrl('p');
+    await h.until((f) => f.includes(sql));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('WHERE keeps the draft and asks to open a table when only the sidebar has a selection', async () => {
+  const h = await mount();
+  try {
+    await h.until((f) => f.includes('widgets'));
+    h.press(':');
+    await h.until((f) => f.includes('⏎ accept/run'));
+    await h.type('WHERE id = 1');
+    h.enter();
+    await h.until((f) => f.includes('open a table or view'));
+    expect(h.frame()).toContain('WHERE id = 1');
+    expect(h.frame()).not.toContain('alpha');
+  } finally {
+    h.cleanup();
+  }
+});
 
 test('after a run the editor echoes the executed query; `a` returns to a clean browse', async () => {
   const h = await mount();

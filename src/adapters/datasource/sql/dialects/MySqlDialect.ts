@@ -69,6 +69,7 @@ const col = (raw: RawResult, name: string): number =>
 
 export class MySqlDialect implements Dialect {
   readonly id = 'mysql';
+  readonly qualify = qualify;
   readonly completionKeywords = [
     'AUTO_INCREMENT', 'SHOW', 'DESCRIBE', 'REPLACE', 'DUPLICATE', 'UNSIGNED',
   ];

@@ -84,8 +84,9 @@ interface DataSource {
 interface Queryable {            // 执行原生查询/命令 → 统一结果集
   execute(q: Query, signal?: AbortSignal): Promise<ResultSet>
 }
-interface SqlVocabulary {        // 可选：当前 SQL 方言额外补全词汇
+interface SqlVocabulary {        // 可选：SQL 编辑器使用的方言词汇与对象名
   completionKeywords(): readonly string[]
+  qualify(ref: ObjectRef): string
 }
 interface SchemaIntrospectable { // 列出命名空间/表/集合/列/索引/约束
   introspect(): Promise<SchemaSnapshot>
@@ -229,6 +230,9 @@ catalog 是**惰性构建、且被生成路径等待**的：全局列加载上�
 - Provider 无关：`SqlGenerator` 端口即抽象，`createSqlGenerator` 按 env 选 provider。
   默认 **Qwen（百炼）**（配 `DASHSCOPE_API_KEY`），可切 **Claude** 或任意 OpenAI 兼容 provider
   （DeepSeek / Moonshot / 本地 Ollama）—— 新增只动 `adapters/llm/`，见 `adr/0004`。
+- 手写 SQL 以 `WHERE` 开头时，编辑器通过 `SqlVocabulary.qualify` 引用已打开的表或视图，在分类前补齐
+  `SELECT * FROM …`。执行、刷新、报错和历史使用完整语句。只读结果通过 `queryTable` 保留连续查询所需的表引用，
+  行编辑所需的 `current` 仍清空。执行其他完整语句成功、打开其他对象或切换连接时清除该引用。
 - **只读优先**：system prompt 要求除非请求明确修改数据，否则生成读语句。所有 LLM 产物都先落编辑器；
   当前额外 y/n 保护的范围以 `dangerKind` 为准，不虚构尚未实现的 EXPLAIN/dry-run。
 - **AI 插入主路径**：自然语言 INSERT 仍生成完整 SQL 草稿，不新增第二个 provider/生成器端口。
@@ -256,7 +260,7 @@ catalog 是**惰性构建、且被生成路径等待**的：全局列加载上�
 SchemaAwareCompleter:
   光标前缀的本地 token / identifier 扫描
     ├─ FROM/JOIN 后 → 补全表/集合名（来自最近一次 introspect 快照）
-    ├─ SELECT/WHERE 中 → 补全当前表的列名
+    ├─ SELECT/WHERE 中 → 按 FROM/JOIN 补全列名，WHERE 简写使用当前结果的列
     └─ 句首/子句中 → 共享 SQL 关键字 + SqlVocabulary 方言词汇
 ```
 

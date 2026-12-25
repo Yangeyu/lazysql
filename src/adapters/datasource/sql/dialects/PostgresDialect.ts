@@ -76,6 +76,7 @@ const parseDependents = (detail: string | undefined): string[] => {
 
 export class PostgresDialect implements Dialect {
   readonly id = 'postgres';
+  readonly qualify = qualify;
   readonly completionKeywords = [
     'RETURNING', 'ILIKE', 'SERIAL', 'BIGSERIAL', 'JSONB', 'UNNEST', 'CONFLICT',
   ];

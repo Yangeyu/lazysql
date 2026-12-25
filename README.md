@@ -210,6 +210,8 @@ Rows lead with a safe human-readable label when one is declared (for example `na
 
 **SQL editor**
 
+Open a table or view, press `:`, and type `WHERE id = 1`. The editor completes column names from the open object and runs the equivalent of `SELECT * FROM … WHERE id = 1`. You can enter another `WHERE` to replace the condition. Results are read-only and history stores the full SQL. Add `LIMIT` yourself to cap the result size. After running a full statement, open a table or view again to use the shortcut.
+
 The collapsed SQL echo bar keeps mouse gestures selection-only and never focuses or expands. Once expanded, clicking the pane focuses the editor; dragging still selects and copies text without changing the gear.
 
 | Key | Action |

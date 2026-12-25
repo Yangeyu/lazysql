@@ -87,6 +87,12 @@ export const runSqlContract = (e: SqlContractEngine): void => {
     expect(vocabulary?.completionKeywords().length).toBeGreaterThan(0);
   });
 
+  t('a qualified view name can be used in a WHERE query', async () => {
+    const name = asSqlVocabulary(src())?.qualify(view);
+    const result = await asQueryable(src())?.execute(sql(`SELECT * FROM ${name} WHERE id = 12`));
+    expect(result?.rows).toEqual([[12, 'w12']]);
+  });
+
   t('describeAll, where supported, agrees exactly with per-object describe', async () => {
     // BulkIntrospectable is a SPEED capability: it may be absent, but where
     // present it must be indistinguishable from looping describe. A batched

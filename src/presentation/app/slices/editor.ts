@@ -51,6 +51,7 @@ import { dialectLabel } from '../../tree/tree.ts';
 export const HISTORY_LIMIT = 100;
 /** In-memory submitted prompts available to the active Ask AI input. */
 const NL_HISTORY_LIMIT = 50;
+const WHERE_START = /^\s*where\b/i;
 /** Tables whose columns are loaded for completion and NL→SQL. Schema + table
  *  names are unbounded — one introspection covers them — while columns are
  *  capped because both paths scale with it: the batched query's parameter count
@@ -500,7 +501,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
   /** Run the editor's SQL and take over the shared grid with the result. The
    *  execution proper, shared by the direct run and the guarded (confirmed)
    *  path so the two can't drift. */
-  const runEditorSql = async (text: string): Promise<void> => {
+  const runEditorSql = async (text: string, queryTable: ObjectRef | null = null): Promise<void> => {
     const active = source();
     if (!active) return;
     const { history } = get();
@@ -552,6 +553,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       queryActivity: null,
       surface: 'query',
       current: null,
+      queryTable,
       pkColumns: [],
       // The editor echoes the executed statement: clear the draft so the
       // placeholder shows `text`, the SQL that produced this result.
@@ -582,8 +584,14 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
    *  even before the catalog loads (it may still be null); schema/table/column
    *  candidates join in once it is built — so typing a DROP/SELECT is never dead
    *  while introspecting. */
-  const completionsFor = (text: string, caret: number): CompletionCandidate[] =>
-    [...complete(text, get().catalog, caret).candidates];
+  const completionsFor = (text: string, caret: number): CompletionCandidate[] => {
+    const { catalog, current, queryTable, result } = get();
+    // Both browse and WHERE results project every column, even when the
+    // catalog hasn't loaded yet or this table falls outside its describe cap.
+    const tableResult = current || queryTable ? result : null;
+    const columns = WHERE_START.test(text) ? tableResult?.columns ?? [] : undefined;
+    return [...complete(text, catalog, caret, columns).candidates];
+  };
 
   /** Build the schema/table/column catalog once — it feeds both schema-aware
    *  completion and the NL→SQL schema context. Schema + table names come from
@@ -916,9 +924,25 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     },
 
     executeQuery: async () => {
-      if (!source()) return;
-      const text = get().queryText.trim();
+      const active = source();
+      if (!active) return;
+      const { queryText, current, queryTable } = get();
+      let text = queryText.trim();
       if (!text) return;
+      let table: ObjectRef | null = null;
+      if (WHERE_START.test(text)) {
+        table = current ?? queryTable;
+        if (table?.kind !== 'table' && table?.kind !== 'view') {
+          set({ notice: 'open a table or view before using WHERE' });
+          return;
+        }
+        const vocabulary = asSqlVocabulary(active);
+        if (!vocabulary) {
+          set({ notice: 'this source does not support WHERE shorthand' });
+          return;
+        }
+        text = `SELECT * FROM ${vocabulary.qualify(table)} ${text}`;
+      }
       // A destructive statement (unqualified UPDATE/DELETE, or DROP/TRUNCATE)
       // stages a confirm rather than running straight off the editor's ⏎. Focus
       // leaves the editor so its native input can't swallow the y/n the prompt
@@ -937,7 +961,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         });
         return;
       }
-      await runEditorSql(text);
+      await runEditorSql(text, table);
     },
 
     refreshQuery: async () => {

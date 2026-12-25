@@ -456,6 +456,8 @@ export interface AppState {
    *  widget to match (ADR 0010). Running it lands the result in the shared grid
    *  (`result`, surface 'query'); there is no separate query result slice. */
   queryText: string;
+  /** Relation behind a WHERE-only query result, never a target for row edits. */
+  queryTable: ObjectRef | null;
   /** JavaScript string index (UTF-16 code units) into `queryText`, mirrored from
    *  the widget — drives completion context and programmatic cursor placement. */
   editorCaret: number;
@@ -904,6 +906,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
         marks: new Set<string>(),
         focus: 'sidebar',
         current: null,
+        queryTable: null,
         surface: 'browse',
         result: null,
         statement: null,
@@ -971,6 +974,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
       sidebarWidth: SIDEBAR_WIDTH,
       editorExpanded: false,
       current: null,
+      queryTable: null,
       surface: 'browse',
       mainTab: 'data',
       structure: null,
@@ -1147,6 +1151,7 @@ export const createAppStore = (deps: AppStoreDeps): AppStore =>
           notice: null,
           objects: [],
           current: null,
+          queryTable: null,
           surface: 'browse',
           result: null,
           statement: null,

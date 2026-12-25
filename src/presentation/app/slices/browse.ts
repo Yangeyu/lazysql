@@ -209,6 +209,7 @@ export const createBrowseSlice = (ctx: BrowseSliceCtx): BrowseSlice => {
     set({
       focus: 'grid',
       surface: 'browse',
+      queryTable: null,
       inspector: null,
       inspectorMaxScroll: null,
       gridCol: 0,

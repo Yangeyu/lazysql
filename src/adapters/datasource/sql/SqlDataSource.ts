@@ -152,6 +152,10 @@ export class SqlDataSource
     return this.dialect.completionKeywords;
   }
 
+  qualify(ref: ObjectRef): string {
+    return this.dialect.qualify(ref);
+  }
+
   async execute(query: Query, signal?: AbortSignal): Promise<ResultSet> {
     throwIfAborted(signal);
     const raw = await this.runQuery(query, signal);

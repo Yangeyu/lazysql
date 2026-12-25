@@ -53,6 +53,10 @@ export class SqliteDialect implements Dialect {
     'PRAGMA', 'GLOB', 'WITHOUT', 'ROWID', 'AUTOINCREMENT', 'REPLACE',
   ];
 
+  qualify(ref: ObjectRef): string {
+    return quoteIdent(ref.name);
+  }
+
   listObjectsQuery(): Query {
     // sqlite_master already carries every object kind in one table; `sql IS NULL`
     // drops the auto-indexes SQLite creates for UNIQUE/PK (noise, not user objects).
@@ -214,7 +218,7 @@ export class SqliteDialect implements Dialect {
   browseQuery(ref: ObjectRef, spec: BrowseSpec): Query {
     const where = buildWhere(spec.filter, quoteIdent, ph, contains);
     return sql(
-      `SELECT * FROM ${quoteIdent(ref.name)}${where.clause}${buildOrderBy(spec.sort, spec.stableKey, quoteIdent)} LIMIT ? OFFSET ?`,
+      `SELECT * FROM ${this.qualify(ref)}${where.clause}${buildOrderBy(spec.sort, spec.stableKey, quoteIdent)} LIMIT ? OFFSET ?`,
       [...where.params, spec.page.limit, spec.page.offset],
     );
   }

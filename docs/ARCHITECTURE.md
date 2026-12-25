@@ -178,7 +178,7 @@ SqlDataSource ──持有──▶ Dialect (接口)
 ```ts
 // application/ports/SqlGenerator.ts
 type SqlDraftTask =
-  | { kind: 'generate'; prompt: string; focus?: string; resolvedInputs?: ResolvedInput[] }
+  | { kind: 'generate'; prompt: string; currentSql?: string; focus?: string; resolvedInputs?: ResolvedInput[] }
   | { kind: 'repair'; statement: string; databaseError: string }
 
 interface SqlGenerator {
@@ -192,12 +192,13 @@ interface SqlGenerator {
 }
 ```
 
-`task` 是判别联合：自然语言 prompt 只存在于 `generate`，失败语句与数据库诊断只存在于
-`repair`。因此手写 SQL 可独立修复，修复也不可能误借上一条无关的 prompt。
+`generate` 以本次自然语言请求为指令，`currentSql` 优先取非空编辑器草稿，否则取网格对应的 SQL。
+`WHERE` 简写执行后，`queryTable` 继续提供聚焦表。只有 `repair` 接收失败语句和数据库诊断的组合，
+修复不读取自然语言历史。
 
 `SchemaContext` 是补全用的 `SchemaCatalog` 的**投影**，不是它本身：补全只要名字，生成 SQL 还要类型、
 主键、可空与枚举取值（枚举字面量往往是领域词，模型无从猜起）。选表按
-「**问题点名的表** → 聚焦表 → 沿已声明外键 2 跳 → 聚焦表所在命名空间」，其余只报**表名**（列不发），
+「**问题或当前 SQL 点名的表与聚焦表** → 沿已声明外键 2 跳 → 聚焦表所在命名空间」，其余只报**表名**（列不发），
 列预算仍是上限。只发送两端都在上下文中的**已声明外键**，既参与选表，也作为可复制的 join 事实进入
 prompt；没有声明不等于禁止连接。早期评测未量出外键文本的平均分收益，因此不据此声称提分，边界见 adr/0016。
 

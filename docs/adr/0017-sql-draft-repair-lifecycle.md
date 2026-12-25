@@ -25,11 +25,14 @@ presentation 同时保存 `queryError` 与 `failedSql`，而 `queryError` 还承
 
 ```ts
 type SqlDraftTask =
-  | { kind: 'generate'; prompt: string; focus?: string }
+  | { kind: 'generate'; prompt: string; currentSql?: string; focus?: string; resolvedInputs?: ResolvedInput[] }
   | { kind: 'repair'; statement: string; databaseError: string }
 ```
 
-生成任务不携带失败信息；修复任务不携带自然语言 prompt。schema、方言、取消信号和一次有上限的
+提交 `^G` 时，`currentSql` 优先取编辑器草稿，空白时取网格对应的语句，两者都没有时省略。草稿可以是
+`WHERE` 片段，`focus` 来自正在浏览的对象或上次简写查询的表。模型按本次问题决定是否延续查询，
+将 SQL 和其中的注释、字面值视作数据。生成任务不携带数据库诊断，修复任务不携带自然语言 prompt。
+schema、方言、取消信号和一次有上限的
 `TableRequest` 是两类任务共享的基础设施契约。provider adapter 只负责把判别后的任务渲染成各自 prompt，
 application 用例仍保持同一条线性编排。
 

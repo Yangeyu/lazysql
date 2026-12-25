@@ -629,7 +629,8 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       const foreignKeys = relationSource
         ? await relationSource.relations().catch(() => [])
         : [];
-      const focus = get().current;
+      const { current, queryTable } = get();
+      const focus = current ?? queryTable;
       const focusKey = focus ? objectRefKey(focus) : null;
       const related = focusKey
         ? reachableFrom(foreignKeys, focusKey, RELATION_HOPS)
@@ -790,8 +791,10 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
     resolvedInputs: readonly ResolvedAssistantInput[],
     recordHistory: boolean,
   ): Promise<void> => {
-    const { current, nlHistory } = get();
     if (!generator) return;
+    const { current, queryTable, queryText, statement, nlHistory } = get();
+    const table = current ?? queryTable;
+    const currentSql = queryText.trim() || statement;
     generationAbort?.abort();
     const controller = new AbortController();
     generationAbort = controller;
@@ -809,14 +812,15 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
       nlHistory: nextNlHistory,
     });
     if (!get().catalog) await buildCatalog();
-    const focusHydration = ensureFocusCatalog(current);
+    const focusHydration = ensureFocusCatalog(table);
     if (focusHydration) await focusHydration;
     if (generationAbort !== controller) return;
     const schema: SchemaContext = (() => {
       const cat = get().catalog;
-      return cat ? schemaContextFor(cat, current, nl) : { tables: [] };
+      const relevance = currentSql ? `${nl}\n${currentSql}` : nl;
+      return cat ? schemaContextFor(cat, table, relevance) : { tables: [] };
     })();
-    const focus = current ? objectRefKey(current) : undefined;
+    const focus = table ? objectRefKey(table) : undefined;
     const profile = activeProfile();
     const dialect = profile ? dialectLabel(profile.driver) : 'SQL';
     const r = await generateSql(
@@ -825,6 +829,7 @@ export const createEditorSlice = (ctx: EditorSliceCtx): EditorSlice => {
         task: {
           kind: 'generate',
           prompt: nl,
+          ...(currentSql ? { currentSql } : {}),
           ...(focus ? { focus } : {}),
           ...(resolvedInputs.length > 0 ? { resolvedInputs } : {}),
         },

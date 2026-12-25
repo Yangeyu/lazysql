@@ -15,7 +15,9 @@ import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { renderTest } from '../../testing/renderTest.ts';
 import { Root } from '../Root.tsx';
+import { createAppStore } from '../store.ts';
 import { createDataSource } from '../../../adapters/datasource/registry.ts';
+import { buildUserPrompt } from '../../../adapters/llm/prompt.ts';
 import { openConnection } from '../../../application/usecases/OpenConnection.ts';
 import { ok } from '../../../shared/Result.ts';
 import type { ConnectionService } from '../../../application/ports/ConnectionService.ts';
@@ -94,6 +96,40 @@ test('WHERE keeps the draft and asks to open a table when only the sidebar has a
     expect(h.frame()).not.toContain('alpha');
   } finally {
     h.cleanup();
+  }
+});
+
+test('Ask AI uses the WHERE result until a new draft takes precedence', async () => {
+  const prompts: string[] = [];
+  const store = createAppStore({
+    connectionService: svc,
+    initial: profile,
+    generator: {
+      generate: async (input) => {
+        prompts.push(buildUserPrompt(input));
+        return { sql: 'SELECT 1', explanation: '' };
+      },
+    },
+  });
+  const state = store.getState;
+  await state().init();
+  try {
+    await state().treeToggle();
+    state().setQuery('WHERE id = 2');
+    await state().executeQuery();
+    await state().generateFromNl('sort by name');
+    expect(prompts[0]).toContain('SELECT * FROM "widgets" WHERE id = 2');
+    expect(prompts[0]).toContain('currently viewing table: widgets');
+    expect(prompts[0]).not.toContain('beta');
+
+    state().setQuery('WHERE id = 1');
+    await state().generateFromNl('return just the name');
+    expect(prompts[1]).toContain('WHERE id = 1');
+    expect(prompts[1]).toContain('currently viewing table: widgets');
+    expect(prompts[1]).not.toContain('WHERE id = 2');
+    expect(state().result?.rows).toEqual([[2, 'beta']]);
+  } finally {
+    state().disconnect();
   }
 });
 

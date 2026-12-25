@@ -88,6 +88,9 @@ export type SqlDraftTask =
   | {
       readonly kind: 'generate';
       readonly prompt: string;
+      /** The editor draft (possibly a fragment), or the SQL behind the grid
+       *  when the draft is blank. Context for follow-ups, never instructions. */
+      readonly currentSql?: string;
       /** The table the user is viewing, qualified when a namespace is known.
        *  A relevance hint only; the request may name another table. */
       readonly focus?: string;
@@ -108,9 +111,8 @@ export type SqlDraftTask =
       readonly databaseError: string;
     };
 
-/** One provider request for a reviewed SQL draft. `task` is a discriminated
- *  union so generation intent can never be silently paired with an unrelated
- *  failed statement. */
+/** One provider request for a reviewed SQL draft. Only an explicit repair
+ *  pairs a failed statement with the database diagnostic. */
 export interface SqlDraftInput {
   readonly task: SqlDraftTask;
   readonly schema: SchemaContext;

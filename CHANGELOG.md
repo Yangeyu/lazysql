@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 Generated from [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/).
 
 
+## [0.1.38](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.38) - 2026-12-25
+
+### Features
+
+- **query:** Support WHERE shorthand for the open table or view ([9607c07](https://github.com/Yangeyu/lazysql/commit/9607c072553d7fa4def487c504228b717d183913))
+- **llm:** Use the SQL draft or current query for follow-up requests ([d35b548](https://github.com/Yangeyu/lazysql/commit/d35b5484709b0a31b7c3c6de58e287fd626084a8))
+- **connection:** Copy the full URL from the connection dialog ([a9c59bd](https://github.com/Yangeyu/lazysql/commit/a9c59bd40672f31fe9dfa71e1ffde7fe376fc2a2))
+
 ## [0.1.37](https://github.com/Yangeyu/lazysql/releases/tag/v0.1.37) - 2026-09-20
 
 ### Bug Fixes

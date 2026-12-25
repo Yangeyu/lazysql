@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { suffix: darwin-arm64, runner: macos-14 }
+          - { suffix: darwin-arm64, runner: macos-15 }
           - { suffix: linux-x64, runner: ubuntu-latest }
           - { suffix: linux-arm64, runner: ubuntu-24.04-arm }
           - { suffix: win32-x64, runner: windows-latest }

@@ -455,6 +455,7 @@ const GROUPS: Record<KeyContext, KeyGroup> = {
       { keys: '←/→', hint: 'cycle', desc: 'Cycle the driver / focused button (on that row)', match: ['left'], run: (s) => s.connFormCycle(-1) },
       { keys: '←/→', hint: 'cycle', desc: 'Cycle the driver / focused button (on that row)', match: ['right'], run: (s) => s.connFormCycle(1) },
       { keys: '^R', hint: 'reveal', desc: 'Show/hide the password', match: ['^r'], run: (s) => s.connFormToggleReveal() },
+      { keys: '^Y', hint: 'copy URL', desc: 'Copy the connection URL including the password', match: ['^y'], consume: true, run: (s, env) => s.connFormCopyUrl(env.copy) },
       { keys: '^T', hint: 'test', desc: 'Test the connection without saving', match: ['^t'], run: (s) => void s.connFormTest() },
       { keys: '⏎', hint: 'save', desc: 'Save — or press the focused button', match: ['return'], run: (s) => void s.connFormSubmit() },
       { keys: 'esc', hint: 'cancel', footer: 'esc close form', desc: 'Cancel', match: ['escape'], run: (s) => s.connFormCancel() },

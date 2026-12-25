@@ -8,6 +8,7 @@
 import { test, expect } from 'bun:test';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createAppStore, DRIVER_ROW } from '../store.ts';
 import { parseSshField } from '../slices/connForm.ts';
 import { CapabilitySet } from '../../../domain/datasource/capabilities.ts';
@@ -118,6 +119,46 @@ test('⏎ on the Save button saves; a button click presses without ⏎', async (
 });
 
 // ── the URL row: ⏎ expands a pasted URL into the fields below ──
+
+test('a new connection copies the current Redis DB and password without requiring a saved name', async () => {
+  const { store, saved } = storeWith();
+  const s = store.getState();
+  s.beginNewConnection();
+  s.connFormSetField('url', 'redis://:p%40ss@[::1]:6390/3');
+  await s.connFormSubmit();
+  s.connFormSetField('db', '12');
+  s.connFormSetField('name', '');
+  const copied: string[] = [];
+  s.connFormCopyUrl((url) => copied.push(url));
+  expect(copied).toEqual(['redis://:p%40ss@[::1]:6390/12']);
+  expect(saved).toHaveLength(0);
+});
+
+test('copy preserves an existing URL with options outside the editable fields', async () => {
+  const { store, saved } = storeWith();
+  const url = 'rediss://cache.internal:6380/4?keepAlive=30';
+  saved.push({ id: 'cache', name: 'cache', driver: 'redis', options: { url } });
+  await store.getState().init();
+  await store.getState().beginEditConnection();
+  const copied: string[] = [];
+  store.getState().connFormCopyUrl((value) => copied.push(value));
+  expect(copied).toEqual([url]);
+});
+
+test('SQLite copies an absolute file URL only for a file-backed database', () => {
+  const { store } = storeWith();
+  const s = store.getState();
+  s.beginNewConnection();
+  s.connFormFocus(DRIVER_ROW);
+  s.connFormCycle(1);
+  s.connFormCycle(1);
+  const copied: string[] = [];
+  s.connFormSetField('file', ':memory:');
+  s.connFormCopyUrl((url) => copied.push(url));
+  s.connFormSetField('file', '~/demo #1.db');
+  s.connFormCopyUrl((url) => copied.push(url));
+  expect(copied).toEqual([pathToFileURL(join(homedir(), 'demo #1.db')).href]);
+});
 
 test('⏎ on a filled URL row expands it, switching driver to its scheme', async () => {
   const { store, saved } = storeWith();

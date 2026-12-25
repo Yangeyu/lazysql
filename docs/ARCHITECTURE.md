@@ -324,6 +324,8 @@ focus 或档位；展开态点击 SQL 区聚焦 editor（并退出 Ask input）�
 不维护平行状态。连接表单的密码字段仍用 append-only 掩码渲染；`dispatchKey` 与 `dispatchPaste` 都汇入同一个
 `connFormInsert(text)`，其他字段的粘贴仍完全归原生 widget。编辑连接经 `ConnectionService.readPassword`
 读取已存密码（`Result` 区分读取失败与无密码），默认掩码、`^R` 显示；无密码留空。
+连接弹窗的 `^Y` 和 Copy URL 按钮共用 `connFormCopyUrl`，经现有剪贴板接口复制含密码的数据库地址。
+密码加载期间或读取失败时不写剪贴板。复制不保存表单，反馈中不显示 URL。
 
 收益：① footer/帮助自动生成且永不漂移；② 派发是纯逻辑、脱离终端可测；③ 光标 / 编辑（undo、词操作、选区）
 由经验证的原生内核提供，不自造轮子。

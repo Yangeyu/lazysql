@@ -275,9 +275,12 @@ Referenced content is read-only. `y` on a grid preview opens the value first; in
 | `↑` / `↓` | Move between the driver, fields and buttons |
 | `←` / `→` | Cycle the driver / focused button (on that row) |
 | `^R` | Show / hide password |
+| `^Y` | Copy the connection URL, including the password even when masked |
 | `^T` | Test the connection (without saving) — reports the visible object count |
 | `⏎` | Save — or press the focused button |
 | `esc` | Cancel |
+
+Click **Copy URL** or press `^Y` to copy the current fields without saving or closing the form. **The clipboard receives the password** even if the field is masked. Wait for any saved password to load first. SSH connections copy the database endpoint without tunnel settings. SQLite files copy as absolute `file://` URLs.
 
 Port/DB fields accept digits only; required fields are validated on save (the error names the field). Everything is also clickable. Terminal paste works in every field (including `Cmd+V` on macOS); the Password value stays masked until `^R` reveals it. Editing a connection loads its saved password; if none is stored, the field stays blank.
 

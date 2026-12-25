@@ -43,6 +43,7 @@ interface Props {
   readonly onFocusRow: (index: number) => void;
   /** Press an action button on click (an index into BUTTONS/FORM_BUTTONS). */
   readonly onButton: (index: number) => void;
+  readonly onCopyUrl: () => void;
 }
 
 const clip = truncateByWidth;
@@ -60,6 +61,9 @@ const SecretField = ({
   reveal: boolean;
   width: number;
 }) => {
+  if (field.secret === 'loading') {
+    return <text wrapMode="none" width={width} fg={theme.muted}>Loading password…</text>;
+  }
   const shown = clip(reveal ? field.value : '•'.repeat(field.value.length), width - 1);
   return (
     <text wrapMode="none" width={width}>
@@ -84,6 +88,7 @@ const ConnectionFormImpl = ({
   onFieldInput,
   onFocusRow,
   onButton,
+  onCopyUrl,
 }: Props) => {
   const editing = form.editingId !== null;
   const driverFocused = form.index === DRIVER_ROW;
@@ -106,12 +111,17 @@ const ConnectionFormImpl = ({
 
   return (
     <Overlay termRows={termRows} termCols={termCols} width={width} height={height}>
-      <text wrapMode="none">
-        <span bg={theme.accent} fg={theme.onAccent} attributes={TextAttributes.BOLD}>
-          {' connection '}
-        </span>
-        <b>{editing ? ' Edit connection' : ' New connection'}</b>
-      </text>
+      <box flexDirection="row" justifyContent="space-between">
+        <text wrapMode="none" flexShrink={1}>
+          <span bg={theme.accent} fg={theme.onAccent} attributes={TextAttributes.BOLD}>
+            {' connection '}
+          </span>
+          <b>{editing ? ' Edit connection' : ' New connection'}</b>
+        </text>
+        <text wrapMode="none" fg={theme.accent} onMouseDown={onCopyUrl}>
+          [ Copy URL ^Y ]
+        </text>
+      </box>
       <text> </text>
 
       {/* Driver — a focusable row; ←/→ cycles it while it holds the focus. */}
@@ -134,12 +144,7 @@ const ConnectionFormImpl = ({
           <box key={f.key} flexDirection="row" onMouseDown={() => onFocusRow(i)}>
             <Label text={f.label} focused={focused} />
             {f.secret ? (
-              <SecretField
-                field={f}
-                focused={focused}
-                reveal={form.reveal}
-                width={w}
-              />
+              <SecretField field={f} focused={focused} reveal={form.reveal} width={w} />
             ) : focused ? (
               // Only the focused field is a live <input>; mounting one at a time
               // keeps native focus from lingering on a field we've navigated off.

@@ -119,8 +119,8 @@ export interface ConnFormField {
   readonly key: string;
   readonly label: string;
   value: string;
-  /** Masked input (passwords). */
-  readonly secret?: boolean;
+  /** Masked field. A saved password is unavailable for copying until loaded. */
+  readonly secret?: 'loading' | 'ready' | 'failed';
   /** Muted usage note rendered beside the value, e.g. "optional". */
   readonly hint?: string;
   /** Digits-only field (ports, db indexes) — other characters are dropped as
@@ -576,7 +576,7 @@ export interface AppState {
   /** Stage a confirm to remove the connection under the cursor (a no-op unless the
    *  cursor is on a connection row). Confirming deletes its profile and secret. */
   beginRemoveConnection: () => void;
-  /** Set a non-secret field's value (the native <input> is controlled). */
+  /** Update a field from native input or masked password editing. */
   connFormSetField: (key: string, value: string) => void;
   /** Insert/erase text in the masked secret field (no native input there). */
   connFormInsert: (text: string) => void;
@@ -591,6 +591,8 @@ export interface AppState {
   connFormPressButton: (button: number) => void;
   /** Toggle showing the password in clear (^R) to verify what was typed. */
   connFormToggleReveal: () => void;
+  /** Copy the drafted database URL, including a masked password, without saving. */
+  connFormCopyUrl: (copy: (url: string) => void) => void;
   connFormSubmit: () => Promise<void>;
   /** Probe the drafted connection (connect + drop) without saving it; the result
    *  shows in the form until the next edit. */

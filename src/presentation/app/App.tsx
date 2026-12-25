@@ -368,6 +368,7 @@ export const App = ({ clipboard }: AppProps) => {
       onFieldInput={(k, v) => store.getState().connFormSetField(k, v)}
       onFocusRow={(i) => store.getState().connFormFocus(i)}
       onButton={(i) => store.getState().connFormPressButton(i)}
+      onCopyUrl={() => store.getState().connFormCopyUrl(dispatchEnv.copy)}
     />
   ) : error && errorDialogShowing({ error, errorDismissed, mode, pending, connForm }) ? (
     <ErrorOverlay

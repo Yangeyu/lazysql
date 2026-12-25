@@ -6,6 +6,7 @@
  * back through `get().saveConnection` / `get().removeConnection`.
  */
 
+import { pathToFileURL } from 'node:url';
 import type { StoreApi } from 'zustand/vanilla';
 import type { AppState, ConnForm, ConnFormField, ConnProbe } from '../store.ts';
 import type {
@@ -71,7 +72,7 @@ const fieldsForDriver = (driver: DriverId): ConnFormField[] => {
     { key: 'host', label: 'Host', value: 'localhost' },
     { key: 'port', label: 'Port', value: DEFAULT_PORT[driver], numeric: true },
     { key: 'user', label: 'User', value: '', ...auth },
-    { key: 'password', label: 'Password', value: '', secret: true, hint: '^R reveal' },
+    { key: 'password', label: 'Password', value: '', secret: 'ready', hint: '^R reveal' },
   ];
   const ssh: ConnFormField[] = [
     { key: 'ssh', label: 'SSH', value: '', hint: 'user@host[:port], optional' },
@@ -206,7 +207,7 @@ const firstMissing = (f: ConnForm): { index: number; label: string } | null => {
 const fieldsForProfile = (profile: ConnectionProfile): ConnFormField[] =>
   fieldsForDriver(profile.driver).map((f) => {
     if (f.key === 'name') return { ...f, value: profile.name };
-    if (f.secret) return f;
+    if (f.secret) return { ...f, secret: 'loading' };
     // The URL helper never round-trips: prefilling it from a yml-managed
     // options.url would tempt a fill that silently drops that escape hatch.
     if (f.key === 'url') return f;
@@ -227,8 +228,7 @@ const slugify = (name: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '') || 'connection';
 
-/** The profile + inline password a connection form currently describes. Shared
- *  by save and the test probe so the two read the form's fields identically. */
+/** The profile and password described by the current fields for save, test and copy. */
 const formProfile = (
   f: ConnForm,
 ): { profile: ConnectionProfile; password: string | null } => {
@@ -266,6 +266,54 @@ const formProfile = (
   };
 };
 
+/** Format the current database endpoint without the SSH tunnel credentials. */
+const formUrl = (f: ConnForm, saved?: ConnectionProfile): { url: string } | { error: string } => {
+  if (f.fields.some((field) => field.key === 'url' && field.value.trim())) {
+    return { error: 'Press Enter on the URL row to fill the fields first' };
+  }
+  const { profile, password } = formProfile(f);
+  const { driver, options } = profile;
+  if (driver === 'sqlite') {
+    if (!options.file || options.file === ':memory:') return { error: 'A database file is required' };
+    return { url: pathToFileURL(String(options.file)).href };
+  }
+  // URL-only YAML profiles show placeholder defaults in the discrete fields.
+  // Preserve the original scheme and options until the endpoint is edited.
+  const original = saved?.options.connectionString ?? saved?.options.uri ?? saved?.options.url;
+  if (saved?.driver === driver && typeof original === 'string' && original) {
+    const initial = fieldsForProfile(saved);
+    const unchanged = initial.every(({ key, value }) =>
+      !(key in options) || options[key] === value,
+    );
+    if (unchanged) {
+      if (!password) return { url: original };
+      try {
+        const parsed = new URL(original);
+        parsed.password = encodeURIComponent(password);
+        return { url: parsed.href };
+      } catch {
+        return { error: 'Invalid saved connection URL' };
+      }
+    }
+  }
+  const host = String(options.host);
+  if (!host || /[\s@/?#\\]/.test(host)) return { error: 'Invalid database host' };
+  const hostname = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  const port = options.port || DEFAULT_PORT[driver];
+  const database = driver === 'redis' ? options.db || '0' : options.database;
+  try {
+    const url = new URL(`${driver}://${hostname}:${port}`);
+    if (options.user) url.username = encodeURIComponent(String(options.user));
+    if (password) url.password = encodeURIComponent(password);
+    if (database) url.pathname = '/' + encodeURIComponent(String(database));
+    // The form selects the Mongo database after authenticating against admin.
+    if (driver === 'mongodb' && options.user && database) url.searchParams.set('authSource', 'admin');
+    return { url: url.href };
+  } catch {
+    return { error: 'Invalid database host or port' };
+  }
+};
+
 export interface ConnFormSliceCtx {
   readonly set: StoreApi<AppState>['setState'];
   readonly get: StoreApi<AppState>['getState'];
@@ -287,6 +335,7 @@ export type ConnFormActions = Pick<
   | 'connFormFocus'
   | 'connFormPressButton'
   | 'connFormToggleReveal'
+  | 'connFormCopyUrl'
   | 'connFormCancel'
   | 'connFormSubmit'
   | 'connFormTest'
@@ -339,15 +388,15 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
       const current = get().connForm;
       // Field identity survives unrelated edits, but not a password edit or a new form.
       if (!current?.fields.includes(passwordField)) return;
+      const password: ConnFormField = result.ok
+        ? { ...passwordField, secret: 'ready', value: result.value ?? '' }
+        : { ...passwordField, secret: 'failed' };
       set({
-        connForm: result.ok
-          ? {
-              ...current,
-              fields: current.fields.map((f) =>
-                f === passwordField ? { ...f, value: result.value ?? '' } : f,
-              ),
-            }
-          : { ...current, error: 'Could not load saved password' },
+        connForm: {
+          ...current,
+          fields: current.fields.map((field) => field === passwordField ? password : field),
+          error: result.ok ? current.error : 'Could not load saved password',
+        },
       });
     },
 
@@ -372,12 +421,12 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
     connFormSetField: (key, value) => {
       const f = get().connForm;
       if (!f) return;
-      const fields = f.fields.map((x) =>
-        x.key === key
-          ? { ...x, value: x.numeric ? value.replace(/\D/g, '') : value }
-          : x,
-      );
-      set({ connForm: { ...f, fields, probe: null } });
+      const fields = f.fields.map((field): ConnFormField => {
+        if (field.key !== key) return field;
+        if (field.secret) return { ...field, secret: 'ready', value };
+        return { ...field, value: field.numeric ? value.replace(/\D/g, '') : value };
+      });
+      set({ connForm: { ...f, fields, probe: null }, notice: null });
     },
 
     // The non-secret fields are native <input>s that own their own editing;
@@ -385,20 +434,14 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
     // secret field, so this no-ops unless that field is focused.
     connFormInsert: (text) => {
       const f = get().connForm;
-      if (!f || !f.fields[f.index]?.secret) return;
-      const fields = f.fields.map((field, i) =>
-        i === f.index ? { ...field, value: field.value + text } : field,
-      );
-      set({ connForm: { ...f, fields, probe: null } });
+      const field = f?.fields[f.index];
+      if (field?.secret) get().connFormSetField(field.key, field.value + text);
     },
 
     connFormBackspace: () => {
       const f = get().connForm;
-      if (!f || !f.fields[f.index]?.secret) return;
-      const fields = f.fields.map((field, i) =>
-        i === f.index ? { ...field, value: field.value.slice(0, -1) } : field,
-      );
-      set({ connForm: { ...f, fields, probe: null } });
+      const field = f?.fields[f.index];
+      if (field?.secret && field.value) get().connFormSetField(field.key, field.value.slice(0, -1));
     },
 
     connFormMove: (delta) => {
@@ -459,6 +502,25 @@ export const createConnFormSlice = (ctx: ConnFormSliceCtx): ConnFormActions => {
       const f = get().connForm;
       if (!f) return;
       set({ connForm: { ...f, reveal: !f.reveal } });
+    },
+
+    connFormCopyUrl: (copy) => {
+      const f = get().connForm;
+      if (!f) return;
+      const secret = f.fields.find((field) => field.secret)?.secret;
+      if (secret === 'loading') return;
+      if (secret === 'failed') {
+        set({ connForm: { ...f, error: 'Could not load saved password' } });
+        return;
+      }
+      const saved = get().profiles.find((profile) => profile.id === f.editingId);
+      const result = formUrl(f, saved);
+      if ('error' in result) {
+        set({ connForm: { ...f, error: result.error }, notice: null });
+        return;
+      }
+      copy(result.url);
+      set({ connForm: { ...f, error: null }, notice: 'Connection URL copied' });
     },
 
     connFormCancel: () => set({ mode: 'normal', connForm: null }),
